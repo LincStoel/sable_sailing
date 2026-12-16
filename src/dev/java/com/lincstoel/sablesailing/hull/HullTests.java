@@ -36,9 +36,6 @@ import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.Tag;
 import net.minecraft.server.level.ServerLevel;
-import net.minecraft.world.InteractionHand;
-import net.minecraft.world.entity.player.Player;
-import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.DoorBlock;
@@ -46,7 +43,6 @@ import net.minecraft.world.level.block.FallingBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
-import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
@@ -496,21 +492,6 @@ public final class HullTests {
 
     private static String update(GameTestHelper helper, Ship ship) {
         return pump(helper, ship).getUpdatePacket().getTag().toString();
-    }
-
-    @GameTest(template = ARENA, batch = "hull_clicked")
-    public static void clickingWithAnItemUsesTheItem(GameTestHelper helper) {
-        BlockPos pos = new BlockPos(5, 2, 5);
-        helper.setBlock(pos, SailingRegistry.BILGE_PUMP.get().defaultBlockState());
-        Player player = helper.makeMockPlayer(GameType.SURVIVAL);
-        BlockPos at = helper.absolutePos(pos);
-        BlockHitResult hit = new BlockHitResult(at.getCenter(), Direction.UP, at, false);
-        require(helper, helper.getBlockState(pos).useWithoutItem(helper.getLevel(), player, hit).consumesAction(),
-                "An empty hand should ask how the hull is");
-        player.setItemInHand(InteractionHand.MAIN_HAND, AllBlocks.SHAFT.asStack());
-        require(helper, !helper.getBlockState(pos).useWithoutItem(helper.getLevel(), player, hit).consumesAction(),
-                "The shaft should get its turn");
-        helper.succeed();
     }
 
     /** Doors change without telling their neighbours, and an open one in the side of a ship is a hole. */

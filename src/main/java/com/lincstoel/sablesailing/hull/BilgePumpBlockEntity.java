@@ -229,25 +229,32 @@ public class BilgePumpBlockEntity extends KineticBlockEntity implements BlockEnt
 
     // Telling players
 
-    /** How the ship's hull is doing, a line at a time. */
-    List<Component> report() {
-        return switch (status) {
-            case NOT_ON_SHIP -> List.of(Component.translatable("sable_sailing.bilge_pump.not_on_ship"));
-            case SURVEYING -> List.of(Component.translatable("sable_sailing.bilge_pump.surveying"));
-            case TOO_LARGE -> List.of(Component.translatable("sable_sailing.bilge_pump.too_large"));
-            case READY -> air == 0 ? List.of(Component.translatable("sable_sailing.bilge_pump.no_air"))
-                    : List.of(Component.translatable("sable_sailing.bilge_pump.air", air),
-                            Component.translatable("sable_sailing.bilge_pump.water", Mth.ceil(100f * water / air)));
-        };
-    }
-
+    /** Says how the ship's hull is doing, below Create's own numbers. */
     @Override
     public boolean addToGoggleTooltip(List<Component> tooltip, boolean isPlayerSneaking) {
         super.addToGoggleTooltip(tooltip, isPlayerSneaking);
-        for (Component line : report()) {
-            CreateLang.builder().add(line.copy().withStyle(ChatFormatting.GRAY)).forGoggles(tooltip);
+        addLine(tooltip, 0, ChatFormatting.WHITE, "stats");
+        switch (status) {
+            case NOT_ON_SHIP -> addLine(tooltip, 0, ChatFormatting.GRAY, "not_on_ship");
+            case SURVEYING -> addLine(tooltip, 0, ChatFormatting.GRAY, "surveying");
+            case TOO_LARGE -> addLine(tooltip, 0, ChatFormatting.GRAY, "too_large");
+            case READY -> {
+                if (air == 0) {
+                    addLine(tooltip, 0, ChatFormatting.GRAY, "no_air");
+                } else {
+                    addLine(tooltip, 0, ChatFormatting.GRAY, "air");
+                    addLine(tooltip, 1, ChatFormatting.AQUA, "air.blocks", Math.max(0, air - water));
+                    addLine(tooltip, 0, ChatFormatting.GRAY, "flooded");
+                    addLine(tooltip, 1, ChatFormatting.AQUA, "flooded.percent", Mth.ceil(100f * water / air));
+                }
+            }
         }
         return true;
+    }
+
+    private static void addLine(List<Component> tooltip, int indent, ChatFormatting color, String key, Object... values) {
+        CreateLang.builder().add(Component.translatable("sable_sailing.bilge_pump." + key, values).withStyle(color))
+                .forGoggles(tooltip, indent);
     }
 
     // Saving
