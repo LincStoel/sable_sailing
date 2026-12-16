@@ -3,6 +3,8 @@ package com.lincstoel.sablesailing.sail;
 import com.lincstoel.sablesailing.SailingRegistry;
 import com.mojang.serialization.MapCodec;
 import com.simibubi.create.api.contraption.BlockMovementChecks.CheckResult;
+import com.simibubi.create.api.contraption.transformable.TransformableBlock;
+import com.simibubi.create.content.contraptions.StructureTransform;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.Direction.Axis;
@@ -29,13 +31,13 @@ import net.minecraft.world.phys.shapes.VoxelShape;
 import org.jetbrains.annotations.Nullable;
 
 /** A rolled-up stretch of sail, holding the blocks it is made of. Breaking it drops them. */
-public class FurledSailBlock extends BaseEntityBlock {
+public class FurledSailBlock extends BaseEntityBlock implements TransformableBlock {
     public static final MapCodec<FurledSailBlock> CODEC = simpleCodec(FurledSailBlock::new);
     /** Towards the winch's side, which the roll sits snugly against. */
     public static final DirectionProperty FACING = BlockStateProperties.FACING;
     /**
      * Which way the roll runs. It is a direction rather than an axis so that, with {@link #FACING}, it tells every
-     * quarter turn apart: that is how a roll knows how far it was turned when a ship was set down at a new angle.
+     * quarter turn apart: that is how a roll knows how it was turned when a ship or a bearing set it down at a new angle.
      */
     public static final DirectionProperty ALONG = DirectionProperty.create("along");
     public static final EnumProperty<DyeColor> COLOR = EnumProperty.create("color", DyeColor.class);
@@ -54,7 +56,10 @@ public class FurledSailBlock extends BaseEntityBlock {
             return CheckResult.PASS;
         }
         return CheckResult.of(direction == state.getValue(FACING)
-                || direction.getAxis() == state.getValue(ALONG).getAxis());
+                || direction.getAxis() == state.getValue(ALONG).getAxis()
+                || level.getBlockEntity(pos) instanceof FurledSailBlockEntity roll
+                        && level.getBlockEntity(pos.relative(direction)) instanceof FurledSailBlockEntity next
+                        && roll.winch().equals(next.winch()));
     }
 
     @Override
@@ -106,6 +111,16 @@ public class FurledSailBlock extends BaseEntityBlock {
     protected BlockState rotate(BlockState state, Rotation rotation) {
         return state.setValue(FACING, rotation.rotate(state.getValue(FACING)))
                 .setValue(ALONG, rotation.rotate(state.getValue(ALONG)));
+    }
+
+    /** Turns the roll on one of Create's bearings, which may be lying on its side. */
+    @Override
+    public BlockState transform(BlockState state, StructureTransform transform) {
+        if (transform.mirror != null) {
+            state = mirror(state, transform.mirror);
+        }
+        return state.setValue(FACING, transform.rotateFacing(state.getValue(FACING)))
+                .setValue(ALONG, transform.rotateFacing(state.getValue(ALONG)));
     }
 
     @Override

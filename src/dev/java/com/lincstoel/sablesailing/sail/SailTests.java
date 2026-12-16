@@ -7,6 +7,7 @@ import com.lincstoel.sablesailing.flagpole.FlagpoleBlockEntity;
 import com.lincstoel.sablesailing.wind.Wind;
 import com.simibubi.create.AllBlocks;
 import com.simibubi.create.AllEntityTypes;
+import com.simibubi.create.content.contraptions.ControlledContraptionEntity;
 import com.simibubi.create.content.contraptions.bearing.MechanicalBearingBlockEntity;
 import com.simibubi.create.content.contraptions.bearing.SailBlock;
 import com.simibubi.create.content.contraptions.glue.SuperGlueEntity;
@@ -17,12 +18,14 @@ import com.simibubi.create.foundation.blockEntity.behaviour.scrollValue.ScrollVa
 import dev.ryanhcode.sable.Sable;
 import dev.ryanhcode.sable.api.physics.handle.RigidBodyHandle;
 import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
+import dev.ryanhcode.sable.companion.math.BoundingBox3ic;
 import dev.ryanhcode.sable.sublevel.ServerSubLevel;
 import dev.ryanhcode.sable.sublevel.SubLevel;
 import dev.ryanhcode.sable.sublevel.storage.SubLevelRemovalReason;
 import java.lang.reflect.Field;
 import java.util.List;
 import java.util.function.Consumer;
+import net.minecraft.advancements.critereon.InventoryChangeTrigger;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -36,6 +39,7 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.DyeColor;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.GameType;
@@ -323,7 +327,6 @@ public final class SailTests {
                 }).thenSucceed();
     }
 
-    /** Super glue goes into the roll and comes back out with the sail. */
     /** Wool makes a thick roll above it; the plain sails beside it still make thin ones. */
     @GameTest(template = ARENA, timeoutTicks = 200)
     public static void woolMakesThickRolls(GameTestHelper helper) {
@@ -350,6 +353,7 @@ public final class SailTests {
                 .thenSucceed();
     }
 
+    /** Super glue goes into the roll and comes back out with the sail. */
     @GameTest(template = ARENA)
     public static void furlingKeepsSuperGlue(GameTestHelper helper) {
         fill(helper, TOP_LEFT, BOTTOM_RIGHT, Blocks.RED_WOOL.defaultBlockState());
@@ -425,6 +429,68 @@ public final class SailTests {
             require(helper, winch.getLastAssemblyException() != null, "No error shown");
             requireEqual(helper, size(winch), SAIL_SIZE, "Sail size");
         }).thenSucceed();
+    }
+
+    /** A roll across a gap in the sail would be left hanging in mid-air, unless it hangs from a spar. */
+    @GameTest(template = ARENA)
+    public static void gapGetsNoFloatingRoll(GameTestHelper helper) {
+        furlWithGap(helper, 3);
+    }
+
+    @GameTest(template = ARENA)
+    public static void sparHoldsRollAcrossGap(GameTestHelper helper) {
+        helper.setBlock(TOP_LEFT.east(4).above(), Blocks.SPRUCE_LOG);
+        furlWithGap(helper, 4);
+    }
+
+    private static void furlWithGap(GameTestHelper helper, int rolls) {
+        HalyardWinchBlockEntity winch = placeSailAndWinch(helper);
+        helper.setBlock(TOP_LEFT.east(3), Blocks.AIR);
+        helper.startSequence().thenExecuteAfter(2, winch::assemble).thenExecute(() -> placeMotor(helper, -FAST))
+                .thenExecuteAfter(15, () -> {
+                    require(helper, winch.isFurled(), "Not furled");
+                    requireEqual(helper, count(helper, SailingRegistry.FURLED_SAIL.get()), rolls, "Rolls");
+                    drive(helper.getLevel(), helper.absolutePos(MOTOR), FAST);
+                }).thenExecuteAfter(15, () -> requireEqual(helper, size(winch), SAIL_SIZE - 1, "Sail size")).thenSucceed();
+    }
+
+    /** A wide sail's far rolls may be in chunks that aren't loaded. Here the winch is told that its sail is enormous. */
+    @GameTest(template = ARENA)
+    public static void waitsForUnloadedRolls(GameTestHelper helper) {
+        HalyardWinchBlockEntity winch = placeSailAndWinch(helper);
+        helper.startSequence().thenExecuteAfter(2, winch::assemble).thenExecute(() -> placeMotor(helper, -FAST))
+                .thenExecuteAfter(15, () -> {
+                    require(helper, winch.isFurled(), "Not furled");
+                    setReach(winch, 2000);
+                    drive(helper.getLevel(), helper.absolutePos(MOTOR), FAST);
+                }).thenExecuteAfter(15, () -> {
+                    require(helper, winch.isFurled(), "Let out a sail that isn't all loaded");
+                    setReach(winch, 2);
+                }).thenExecuteAfter(15, () -> requireEqual(helper, size(winch), SAIL_SIZE, "Sail size")).thenSucceed();
+    }
+
+    private static void setReach(HalyardWinchBlockEntity winch, int reach) {
+        try {
+            Field field = HalyardWinchBlockEntity.class.getDeclaredField("rollReach");
+            field.setAccessible(true);
+            field.setInt(winch, reach);
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    @GameTest(template = ARENA)
+    public static void winchRecoversFromKilledSail(GameTestHelper helper) {
+        HalyardWinchBlockEntity winch = placeSailAndWinch(helper);
+        Player player = helper.makeMockPlayer(GameType.SURVIVAL);
+        helper.startSequence().thenExecuteAfter(2, winch::assemble)
+                .thenExecuteAfter(2, () -> helper.getEntities(SailingRegistry.SAIL_ENTITY.get()).getFirst().kill())
+                .thenExecuteAfter(2, () -> {
+                    require(helper, !winch.isSet(), "The winch still has its sail");
+                    fill(helper, TOP_LEFT, BOTTOM_RIGHT, sail());
+                    helper.useBlock(WINCH, player);
+                    requireEqual(helper, size(winch), SAIL_SIZE, "Size of the new sail");
+                }).thenSucceed();
     }
 
     /** A set sail finds its winch again after both are saved and loaded. */
@@ -505,12 +571,53 @@ public final class SailTests {
                 }).thenSucceed();
     }
 
-    /** Starts a wind, and clears away the ships of earlier tests, which lie where this one's is about to be. */
-    private static void blow(GameTestHelper helper, float heading) {
+    /** The glue that holds the winch to the ship may touch the sail too, and has to outlast it. */
+    @GameTest(template = ARENA)
+    public static void furlingKeepsWinchOnShip(GameTestHelper helper) {
+        HalyardWinchBlockEntity winch = placeSailAndWinch(helper);
+        BlockPos spar = WINCH.above();
+        fill(helper, spar, spar.south(3), Blocks.SPRUCE_LOG.defaultBlockState());
+        superGlue(helper, spar, spar.south(3));
+        superGlue(helper, spar, WINCH.below());
+        helper.startSequence().thenExecuteAfter(2, winch::assemble).thenExecute(() -> {
+            requireNoError(helper, winch);
+            placeMotor(helper, -FAST);
+        }).thenExecuteAfter(15, () -> {
+            require(helper, winch.isFurled(), "Not furled");
+            Ship ship = launch(helper, spar.south(3));
+            requireEqual(helper, count(helper, SailingRegistry.FURLED_SAIL.get()), 0, "Rolls left behind");
+            require(helper, ship.winch(helper) != null && ship.winch(helper).isFurled(), "The winch was left behind");
+        }).thenSucceed();
+    }
+
+    /** A sail two blocks deep makes two rows of rolls, of which only one touches the winch. */
+    @GameTest(template = ARENA)
+    public static void everyRowOfRollsJoinsShip(GameTestHelper helper) {
+        fill(helper, TOP_LEFT.north(), BOTTOM_RIGHT, Blocks.RED_WOOL.defaultBlockState());
+        superGlue(helper, TOP_LEFT.north(), BOTTOM_RIGHT);
+        HalyardWinchBlockEntity winch = placeWinch(helper);
+        buildHull(helper);
+        helper.startSequence().thenExecuteAfter(2, winch::assemble).thenExecute(() -> {
+            requireNoError(helper, winch);
+            placeMotor(helper, -FAST);
+        }).thenExecuteAfter(15, () -> {
+            requireEqual(helper, count(helper, SailingRegistry.FURLED_SAIL.get()), 10, "Rolls");
+            launch(helper);
+            requireEqual(helper, count(helper, SailingRegistry.FURLED_SAIL.get()), 0, "Rolls left behind");
+        }).thenSucceed();
+    }
+
+    /** Clears away the ships of earlier tests, which lie where this one's is about to be. */
+    private static void clearShips(GameTestHelper helper) {
         SubLevelContainer ships = SubLevelContainer.getContainer(helper.getLevel());
         for (SubLevel wreck : List.copyOf(ships.getAllSubLevels())) {
             ships.removeSubLevel(wreck, SubLevelRemovalReason.REMOVED);
         }
+    }
+
+    /** Starts a wind for a test that has the sea to itself. */
+    private static void blow(GameTestHelper helper, float heading) {
+        clearShips(helper);
         Wind.of(helper.getLevel().getServer()).hold(helper.getLevel().getServer(), heading, 10);
     }
 
@@ -580,6 +687,50 @@ public final class SailTests {
                 .thenSucceed();
     }
 
+    /** Drops a block of iron onto a sail lying flat, and reports how far above the sail it ends up. */
+    private static void dropOntoSail(GameTestHelper helper, boolean letOutAgain, Consumer<Double> check) {
+        clearShips(helper);
+        BlockPos winchPos = new BlockPos(10, 10, 20);
+        BlockPos motor = winchPos.below();
+        BlockPos iron = new BlockPos(14, 13, 20);
+        fill(helper, new BlockPos(11, 10, 17), new BlockPos(17, 10, 23), sail().setValue(SailBlock.FACING, Direction.UP));
+        helper.setBlock(winchPos, SailingRegistry.HALYARD_WINCH.get().defaultBlockState()
+                .setValue(BlockStateProperties.FACING, Direction.EAST)
+                .setValue(DirectionalAxisKineticBlock.AXIS_ALONG_FIRST_COORDINATE, true));
+        helper.setBlock(motor, AllBlocks.CREATIVE_MOTOR.getDefaultState().setValue(CreativeMotorBlock.FACING, Direction.UP));
+        drive(helper.getLevel(), helper.absolutePos(motor), 0);
+        HalyardWinchBlockEntity winch = helper.getBlockEntity(winchPos);
+        Ship[] ship = new Ship[1];
+        GameTestSequence sequence = helper.startSequence().thenExecuteAfter(2, winch::assemble).thenExecuteAfter(3, () -> {
+            requireNoError(helper, winch);
+            drive(helper.getLevel(), helper.absolutePos(motor), -16);
+        }).thenExecuteAfter(30, () -> {
+            require(helper, winch.isSet() && winch.openness(1) < 0.9, "The sail isn't part-way in");
+            drive(helper.getLevel(), helper.absolutePos(motor), letOutAgain ? FAST : 0);
+        });
+        if (letOutAgain) {
+            sequence.thenExecuteAfter(15, () -> requireEqual(helper, winch.openness(1), 1f, "Openness"));
+        }
+        sequence.thenExecuteAfter(2, () -> {
+            helper.setBlock(iron, Blocks.IRON_BLOCK);
+            ship[0] = launch(helper, iron);
+        }).thenExecuteAfter(40, () -> {
+            double height = ship[0].level.logicalPose().position().y() - helper.absolutePos(winchPos).getY();
+            SableSailing.LOGGER.info("Iron came to {} blocks above the sail", height);
+            check.accept(height);
+        }).thenSucceed();
+    }
+
+    @GameTest(template = ARENA, batch = "drop_part_furled")
+    public static void shipsPassPartFurledSail(GameTestHelper helper) {
+        dropOntoSail(helper, false, height -> require(helper, height < 0, "Stopped " + height + " above a sail that is part-way in"));
+    }
+
+    @GameTest(template = ARENA, batch = "drop_set")
+    public static void shipsBumpIntoSetSail(GameTestHelper helper) {
+        dropOntoSail(helper, true, height -> require(helper, height > 0, "Fell " + -height + " below a set sail"));
+    }
+
     // On bearings
 
     private static final BlockPos BEARING = new BlockPos(20, 16, 20);
@@ -619,13 +770,30 @@ public final class SailTests {
         }
     }
 
+    /**
+     * Finds the ship that the bearing is aboard now. Sable may turn the hull into a new ship when the bearing takes blocks off
+     * it, depending on where in the world it is.
+     */
+    private static Ship findSwivelShip(GameTestHelper helper, Block bearing) {
+        for (SubLevel level : SubLevelContainer.getContainer(helper.getLevel()).getAllSubLevels()) {
+            BoundingBox3ic box = level.getPlot().getBoundingBox();
+            for (BlockPos pos : BlockPos.betweenClosed(box.minX(), box.minY(), box.minZ(), box.maxX(), box.maxY(), box.maxZ())) {
+                if (helper.getLevel().getBlockState(pos).is(bearing)) {
+                    return new Ship((ServerSubLevel) level, pos.subtract(helper.absolutePos(BEARING)));
+                }
+            }
+        }
+        throw new IllegalStateException("The ship is gone");
+    }
+
     /** Sets a sail on a swivel bearing aboard a ship, turned to an angle, in a wind from the north. */
     private static void swivel(GameTestHelper helper, double degrees, Consumer<Vector3d> check) {
         BlockPos hull = BEARING.below(2);
         fill(helper, hull.offset(-3, 0, -3), hull.offset(3, 0, 3), Blocks.IRON_BLOCK.defaultBlockState());
         superGlue(helper, hull.offset(-3, 0, -3), hull.offset(3, 0, 3));
         superGlue(helper, hull, BEARING);
-        buildOnBearing(helper, BuiltInRegistries.BLOCK.get(ResourceLocation.parse("simulated:swivel_bearing")).defaultBlockState());
+        Block swivelBearing = BuiltInRegistries.BLOCK.get(ResourceLocation.parse("simulated:swivel_bearing"));
+        buildOnBearing(helper, swivelBearing.defaultBlockState());
         blow(helper, 0);
         Level level = helper.getLevel();
         Ship[] ship = new Ship[1];
@@ -636,7 +804,7 @@ public final class SailTests {
             BlockEntity bearing = level.getBlockEntity(ship[0].at(helper, BEARING));
             call(bearing, "assemble");
             winch[0] = (HalyardWinchBlockEntity) level.getBlockEntity(((BlockPos) call(bearing, "getPlatePos")).above());
-        });
+        }).thenExecuteAfter(2, () -> ship[0] = findSwivelShip(helper, swivelBearing));
         for (int i = 1; i <= 6; i++) {
             double angle = degrees * i / 6;
             sequence.thenExecuteAfter(1, () -> turnSwivel(level.getBlockEntity(ship[0].at(helper, BEARING)), angle));
@@ -685,7 +853,71 @@ public final class SailTests {
                 }).thenSucceed();
     }
 
+    /** A bearing on its side tips the furled sail over, which then has to come out lying flat. */
+    @GameTest(template = ARENA)
+    public static void furledSailTipsOverOnBearing(GameTestHelper helper) {
+        HalyardWinchBlockEntity winch = placeSailAndWinch(helper);
+        BlockState red = AllBlocks.DYED_SAILS.get(DyeColor.RED).getDefaultState();
+        helper.setBlock(BOTTOM_RIGHT, red.setValue(SailBlock.FACING, Direction.NORTH));
+        BlockPos bearingPos = WINCH.east();
+        helper.startSequence().thenExecuteAfter(2, winch::assemble).thenExecute(() -> placeMotor(helper, -FAST))
+                .thenExecuteAfter(15, () -> {
+                    require(helper, winch.isFurled(), "Not furled");
+                    helper.destroyBlock(MOTOR);
+                    helper.setBlock(bearingPos, AllBlocks.MECHANICAL_BEARING.getDefaultState()
+                            .setValue(BlockStateProperties.FACING, Direction.WEST));
+                }).thenExecuteAfter(2, () -> {
+                    // All at once, as the bearing has no power and so would set the sail straight back down.
+                    helper.<MechanicalBearingBlockEntity>getBlockEntity(bearingPos).assemble();
+                    requireEqual(helper, count(helper, SailingRegistry.FURLED_SAIL.get()), 0, "Rolls left behind");
+                    ControlledContraptionEntity turning = helper.getEntities(AllEntityTypes.CONTROLLED_CONTRAPTION.get()).getFirst();
+                    turning.setAngle(90);
+                    turning.disassemble();
+                }).thenExecuteAfter(2, () -> {
+                    requireEqual(helper, count(helper, SailingRegistry.FURLED_SAIL.get()), 5, "Rolls put back");
+                    placeMotor(helper, FAST);
+                }).thenExecuteAfter(15, () -> {
+                    HalyardWinchBlockEntity tipped = helper.getBlockEntity(WINCH);
+                    requireEqual(helper, size(tipped), SAIL_SIZE, "Sail size");
+                    tipped.unpackSail();
+                    BlockPos corner = WINCH.offset(2, 0, -4);
+                    for (BlockPos pos : BlockPos.betweenClosed(WINCH.offset(-2, 0, -4), WINCH.offset(2, 0, -1))) {
+                        requireEqual(helper, helper.getBlockState(pos), (pos.equals(corner) ? red : sail())
+                                .setValue(SailBlock.FACING, Direction.UP), "Sail at " + pos);
+                    }
+                }).thenSucceed();
+    }
+
+    @GameTest(template = ARENA)
+    public static void pickingUpSailUnlocksWinch(GameTestHelper helper) {
+        InventoryChangeTrigger.TriggerInstance trigger = (InventoryChangeTrigger.TriggerInstance) helper.getLevel().getServer()
+                .getAdvancements().get(SableSailing.rl("recipes/halyard_winch")).value().criteria().get("has_item").triggerInstance();
+        for (ItemStack stack : List.of(AllBlocks.SAIL_FRAME.asStack(), AllBlocks.SAIL.asStack())) {
+            Player player = helper.makeMockPlayer(GameType.SURVIVAL);
+            player.getInventory().add(stack.copy());
+            require(helper, trigger.matches(player.getInventory(), stack, 0, 35, 1), stack + " doesn't unlock the recipe");
+        }
+        helper.succeed();
+    }
+
     // Flagpoles
+
+    @GameTest(template = ARENA)
+    public static void flagpoleWontGrowIntoMob(GameTestHelper helper) {
+        BlockPos foot = new BlockPos(20, 2, 20);
+        helper.setBlock(foot.below(), Blocks.STONE);
+        helper.setBlock(foot, SailingRegistry.FLAGPOLE.get());
+        Entity mob = helper.spawnWithNoFreeWill(EntityType.COW, foot.above());
+        Player player = helper.makeMockPlayer(GameType.SURVIVAL);
+        helper.startSequence().thenExecuteAfter(2, () -> {
+            use(helper, foot, player, SailingRegistry.FLAGPOLE.toStack());
+            requireEqual(helper, count(helper, SailingRegistry.FLAGPOLE.get()), 1, "Pole height with a cow on top");
+            mob.discard();
+        }).thenExecuteAfter(2, () -> {
+            use(helper, foot, player, SailingRegistry.FLAGPOLE.toStack());
+            requireEqual(helper, count(helper, SailingRegistry.FLAGPOLE.get()), 2, "Pole height");
+        }).thenSucceed();
+    }
 
     @GameTest(template = ARENA)
     public static void flagpoleStacksAndFliesBanners(GameTestHelper helper) {

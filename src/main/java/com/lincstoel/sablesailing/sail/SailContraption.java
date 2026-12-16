@@ -128,14 +128,16 @@ public class SailContraption extends Contraption {
     }
 
     /**
-     * Takes the sail's blocks out of the world. Create's own version also cuts super glue down to the blocks it took,
-     * which would unstick the winch from its sail, so here each box is kept whole.
+     * Takes the sail's blocks out of the world, along with the super glue that holds nothing else. Create's own version
+     * takes every box that touches them, but one may also be holding the winch to its ship. As the sail goes nowhere,
+     * that one can stay where it is.
      */
     void takeFromWorld(Level level) {
         Vec3 origin = Vec3.atLowerCornerOf(anchor);
         AABB around = bounds.move(origin).inflate(16);
         for (SuperGlueEntity glue : level.getEntitiesOfClass(SuperGlueEntity.class, around)) {
-            if (blocks.keySet().stream().anyMatch(pos -> glue.contains(pos.offset(anchor)))) {
+            if (blocks.keySet().stream().anyMatch(pos -> glue.contains(pos.offset(anchor)))
+                    && !holdsOtherBlocks(level, glue.getBoundingBox())) {
                 superglue.add(glue.getBoundingBox().move(origin.scale(-1)));
                 glue.discard();
             }
@@ -157,6 +159,11 @@ public class SailContraption extends Contraption {
             level.markAndNotifyBlock(pos, level.getChunkAt(pos), block.state(), level.getBlockState(pos),
                     Block.UPDATE_MOVE_BY_PISTON | Block.UPDATE_ALL, Block.UPDATE_LIMIT);
         }
+    }
+
+    private boolean holdsOtherBlocks(Level level, AABB glue) {
+        return BlockPos.betweenClosedStream(glue.deflate(0.25)).anyMatch(pos ->
+                !blocks.containsKey(pos.subtract(anchor)) && !level.getBlockState(pos).canBeReplaced());
     }
 
     List<AABB> glue() {

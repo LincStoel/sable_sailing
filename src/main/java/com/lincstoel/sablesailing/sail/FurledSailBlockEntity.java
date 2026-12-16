@@ -1,11 +1,14 @@
 package com.lincstoel.sablesailing.sail;
 
 import com.lincstoel.sablesailing.SailingRegistry;
+import com.simibubi.create.content.contraptions.StructureTransform;
 import com.simibubi.create.content.contraptions.glue.SuperGlueEntity;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.BiFunction;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.core.Direction.Axis;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
@@ -18,13 +21,14 @@ import net.minecraft.world.level.block.Rotation;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
-import net.minecraft.world.phys.Vec3;
 
 /** Holds the blocks of one stretch of a furled sail, and the glue that joins them if it is the stretch at the winch. */
 public class FurledSailBlockEntity extends BlockEntity implements Clearable {
     private final List<PackedSailBlock> sails = new ArrayList<>();
     private final List<AABB> glue = new ArrayList<>();
     private BlockPos winch = BlockPos.ZERO;
+    /** How far the sail's furthest roll is from the one at the winch. */
+    private int reach;
     /** Which way the block faced when the offsets above were written. */
     private Direction storedFacing;
     private Direction storedAlong;
@@ -35,27 +39,37 @@ public class FurledSailBlockEntity extends BlockEntity implements Clearable {
         storedAlong = state.getValue(FurledSailBlock.ALONG);
     }
 
-    /** @param winch the winch that rolled the sail up, from this block */
-    void store(BlockPos winch, List<PackedSailBlock> sails, List<AABB> glue) {
+    /**
+     * @param winch the winch that rolled the sail up, from this block
+     * @param reach how far the sail's furthest roll is from the one at the winch
+     */
+    void store(BlockPos winch, int reach, List<PackedSailBlock> sails, List<AABB> glue) {
         this.winch = winch;
+        this.reach = reach;
         this.sails.addAll(sails);
         this.glue.addAll(glue);
         setChanged();
     }
 
-    boolean belongsTo(BlockPos winchPos) {
-        return worldPosition.offset(winch.rotate(turned())).equals(winchPos);
+    /** Where the winch that rolled the sail up is, or was. */
+    BlockPos winch() {
+        return worldPosition.offset(turn(winch, turns(), (pos, turn) -> turn.apply(pos)));
+    }
+
+    int reach() {
+        return reach;
     }
 
     List<PackedSailBlock> sails() {
-        Rotation turned = turned();
-        return sails.stream().map(sail -> sail.rotate(turned)).toList();
+        List<StructureTransform> turns = turns();
+        return sails.stream().map(sail -> turn(sail, turns, PackedSailBlock::turn)).toList();
     }
 
     /** The boxes of super glue, from this block. */
     List<AABB> glue() {
-        Rotation turned = turned();
-        return glue.stream().map(box -> turn(box, turned)).toList();
+        List<StructureTransform> turns = turns();
+        return glue.stream().map(box -> turn(box, turns, (part, turn) ->
+                new AABB(turn.apply(part.getMinPosition()), turn.apply(part.getMaxPosition())))).toList();
     }
 
     @Override
@@ -94,31 +108,32 @@ public class FurledSailBlockEntity extends BlockEntity implements Clearable {
         }
     }
 
-    /** How far the block has been turned since its sail was rolled up. */
-    private Rotation turned() {
-        for (Rotation rotation : Rotation.values()) {
-            if (rotation.rotate(storedFacing) == getBlockState().getValue(FurledSailBlock.FACING)
-                    && rotation.rotate(storedAlong) == getBlockState().getValue(FurledSailBlock.ALONG)) {
-                return rotation;
+    /**
+     * How the block has been turned since its sail was rolled up. Turning about the vertical and then about one
+     * horizontal axis reaches every way that it could be lying.
+     */
+    private List<StructureTransform> turns() {
+        for (Axis axis : new Axis[]{Axis.X, Axis.Z}) {
+            for (Rotation tilt : Rotation.values()) {
+                for (Rotation spin : Rotation.values()) {
+                    List<StructureTransform> turns = List.of(
+                            new StructureTransform(BlockPos.ZERO, Axis.Y, spin, null),
+                            new StructureTransform(BlockPos.ZERO, axis, tilt, null));
+                    if (turn(storedFacing, turns, (side, turn) -> turn.rotateFacing(side)) == getBlockState().getValue(FurledSailBlock.FACING)
+                            && turn(storedAlong, turns, (side, turn) -> turn.rotateFacing(side)) == getBlockState().getValue(FurledSailBlock.ALONG)) {
+                        return turns;
+                    }
+                }
             }
         }
-        return Rotation.NONE;
+        return List.of();
     }
 
-    /** Turns a box about the middle of the block it is measured from. */
-    private static AABB turn(AABB box, Rotation rotation) {
-        return new AABB(turn(box.getMinPosition(), rotation), turn(box.getMaxPosition(), rotation));
-    }
-
-    private static Vec3 turn(Vec3 point, Rotation rotation) {
-        double x = point.x - 0.5;
-        double z = point.z - 0.5;
-        return switch (rotation) {
-            case NONE -> point;
-            case CLOCKWISE_90 -> new Vec3(0.5 - z, point.y, 0.5 + x);
-            case CLOCKWISE_180 -> new Vec3(0.5 - x, point.y, 0.5 - z);
-            case COUNTERCLOCKWISE_90 -> new Vec3(0.5 + z, point.y, 0.5 - x);
-        };
+    private static <T> T turn(T thing, List<StructureTransform> turns, BiFunction<T, StructureTransform, T> apply) {
+        for (StructureTransform turn : turns) {
+            thing = apply.apply(thing, turn);
+        }
+        return thing;
     }
 
     @Override
@@ -135,6 +150,7 @@ public class FurledSailBlockEntity extends BlockEntity implements Clearable {
         }
         tag.put("Glue", glueList);
         tag.putLong("Winch", winch.asLong());
+        tag.putInt("Reach", reach);
         tag.putInt("Facing", storedFacing.get3DDataValue());
         tag.putInt("Along", storedAlong.get3DDataValue());
     }
@@ -151,6 +167,7 @@ public class FurledSailBlockEntity extends BlockEntity implements Clearable {
             glue.add(SuperGlueEntity.readBoundingBox((CompoundTag) box));
         }
         winch = BlockPos.of(tag.getLong("Winch"));
+        reach = tag.getInt("Reach");
         if (tag.contains("Facing")) {
             storedFacing = Direction.from3DDataValue(tag.getInt("Facing"));
             storedAlong = Direction.from3DDataValue(tag.getInt("Along"));

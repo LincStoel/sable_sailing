@@ -20,6 +20,7 @@ import com.simibubi.create.foundation.blockEntity.behaviour.ValueSettingsFormatt
 import com.simibubi.create.foundation.blockEntity.behaviour.scrollValue.ScrollValueBehaviour;
 import com.simibubi.create.foundation.utility.CreateLang;
 import com.simibubi.create.foundation.utility.ServerSpeedProvider;
+import dev.ryanhcode.sable.Sable;
 import dev.ryanhcode.sable.api.block.BlockEntitySubLevelActor;
 import dev.ryanhcode.sable.api.physics.force.QueuedForceGroup;
 import dev.ryanhcode.sable.api.physics.handle.RigidBodyHandle;
@@ -28,6 +29,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.EnumMap;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import net.minecraft.ChatFormatting;
@@ -42,6 +44,7 @@ import net.minecraft.util.Mth;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.DyeColor;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
@@ -175,7 +178,7 @@ public class HalyardWinchBlockEntity extends KineticBlockEntity
         }
         state = State.FURLED;
         openness = 0;
-        rollReach = ADOPT_REACH;
+        rollReach = rolls.stream().mapToInt(FurledSailBlockEntity::reach).max().orElseThrow();
         windBlocks = (int) rolls.stream().flatMap(roll -> roll.sails().stream())
                 .filter(block -> SailBlocks.catchesWind(block.state())).count();
         lastException = null;
@@ -199,7 +202,8 @@ public class HalyardWinchBlockEntity extends KineticBlockEntity
         }
     }
 
-    void onSailUnpacked(SailContraptionEntity entity) {
+    /** Lets go of a sail that was turned back into blocks or destroyed. */
+    void onSailGone(SailContraptionEntity entity) {
         if (entity == sail) {
             sail = null;
             cloth = null;
@@ -267,22 +271,14 @@ public class HalyardWinchBlockEntity extends KineticBlockEntity
     private void furl() {
         SailContraption contraption = sail();
         BlockPos anchor = anchor();
-        List<SailLayout.Roll> rolls = contraption.layout().rolls().stream()
-                .filter(roll -> level.getBlockState(anchor.offset(roll.pos())).canBeReplaced())
-                .toList();
-        if (rolls.isEmpty()) {
+        Map<SailLayout.Roll, List<StructureBlockInfo>> shares = shareOut(level, anchor, contraption);
+        if (shares.isEmpty()) {
             openness = JAMMED;
             if (lastException == null) {
                 lastException = SailAssemblyException.noRoom();
                 notifyUpdate();
             }
             return;
-        }
-        Map<SailLayout.Roll, List<StructureBlockInfo>> shares = new HashMap<>();
-        for (StructureBlockInfo block : contraption.getBlocks().values()) {
-            SailLayout.Roll nearest = rolls.stream()
-                    .min(Comparator.comparingInt(roll -> roll.pos().distManhattan(block.pos()))).orElseThrow();
-            shares.computeIfAbsent(nearest, roll -> new ArrayList<>()).add(block);
         }
         SailLayout.Roll atWinch = shares.keySet().stream()
                 .min(Comparator.comparingInt(roll -> roll.pos().distManhattan(BlockPos.ZERO))).orElseThrow();
@@ -293,24 +289,71 @@ public class HalyardWinchBlockEntity extends KineticBlockEntity
         state = State.FURLED;
         openness = 0;
         rollReach = 0;
+        for (SailLayout.Roll roll : shares.keySet()) {
+            for (Direction.Axis axis : Direction.Axis.values()) {
+                rollReach = Math.max(rollReach, Math.abs(roll.pos().get(axis)));
+            }
+        }
         lastException = null;
         furled.discard();
         shares.forEach((roll, blocks) -> {
             BlockPos pos = anchor.offset(roll.pos());
             level.setBlock(pos, rollState(contraption, roll, blocks), Block.UPDATE_ALL);
             if (level.getBlockEntity(pos) instanceof FurledSailBlockEntity holder) {
-                holder.store(worldPosition.subtract(pos),
+                holder.store(worldPosition.subtract(pos), rollReach,
                         blocks.stream().map(block -> new PackedSailBlock(block.pos().subtract(roll.pos()),
                                 block.state(), block.nbt())).toList(),
                         roll != atWinch ? List.of() : contraption.glue().stream()
                                 .map(box -> box.move(BlockPos.ZERO.subtract(roll.pos()))).toList());
             }
-            for (Direction.Axis axis : Direction.Axis.values()) {
-                rollReach = Math.max(rollReach, Math.abs(roll.pos().get(axis)));
-            }
         });
         level.playSound(null, worldPosition, SoundEvents.LEASH_KNOT_PLACE, SoundSource.BLOCKS, 1f, 0.8f);
         notifyUpdate();
+    }
+
+    /** Which of a sail's blocks go into which roll: each into the nearest. Empty if there is no room for any rolls. */
+    public static Map<SailLayout.Roll, List<StructureBlockInfo>> shareOut(Level level, BlockPos anchor, SailContraption sail) {
+        List<SailLayout.Roll> rolls = heldRolls(level, anchor, sail);
+        Map<SailLayout.Roll, List<StructureBlockInfo>> shares = new HashMap<>();
+        if (!rolls.isEmpty()) {
+            for (StructureBlockInfo block : sail.getBlocks().values()) {
+                SailLayout.Roll nearest = rolls.stream()
+                        .min(Comparator.comparingInt(roll -> roll.pos().distManhattan(block.pos()))).orElseThrow();
+                shares.computeIfAbsent(nearest, roll -> new ArrayList<>()).add(block);
+            }
+        }
+        return shares;
+    }
+
+    /**
+     * The rolls that there is room for and that something holds up: the winch, a spar, or another roll. One across a gap
+     * in the sail's edge would hang in mid-air, and a ship would sail off without it.
+     */
+    private static List<SailLayout.Roll> heldRolls(Level level, BlockPos anchor, SailContraption sail) {
+        Map<BlockPos, SailLayout.Roll> loose = new LinkedHashMap<>();
+        for (SailLayout.Roll roll : sail.layout().rolls()) {
+            if (level.getBlockState(anchor.offset(roll.pos())).canBeReplaced()) {
+                loose.put(roll.pos(), roll);
+            }
+        }
+        List<SailLayout.Roll> held = new ArrayList<>();
+        for (SailLayout.Roll roll : loose.values()) {
+            for (Direction side : List.of(sail.getFacing().getOpposite(), roll.along(), roll.along().getOpposite())) {
+                if (!held.contains(roll) && !level.getBlockState(anchor.offset(roll.pos()).relative(side)).canBeReplaced()) {
+                    held.add(roll);
+                }
+            }
+        }
+        held.forEach(roll -> loose.remove(roll.pos()));
+        for (int i = 0; i < held.size(); i++) {
+            for (Direction side : Direction.values()) {
+                SailLayout.Roll next = loose.remove(held.get(i).pos().relative(side));
+                if (next != null) {
+                    held.add(next);
+                }
+            }
+        }
+        return held;
     }
 
     /** The roll that a stretch of sail makes. It is a thick one if any full block is drawn up through it. */
@@ -352,14 +395,25 @@ public class HalyardWinchBlockEntity extends KineticBlockEntity
             }
             BlockState block = level.getBlockState(pos);
             if (block.is(SailingRegistry.FURLED_SAIL) && block.getValue(FurledSailBlock.FACING) == facing().getOpposite()
-                    && level.getBlockEntity(pos) instanceof FurledSailBlockEntity roll && roll.belongsTo(worldPosition)) {
+                    && level.getBlockEntity(pos) instanceof FurledSailBlockEntity roll && roll.winch().equals(worldPosition)) {
                 rolls.add(roll);
             }
         }
         return rolls;
     }
 
+    /** A ship is loaded all at once, but a wide sail in the world may have rolls in chunks that aren't. */
+    @SuppressWarnings("deprecation")
+    private boolean areRollsLoaded() {
+        BlockPos anchor = anchor();
+        return Sable.HELPER.getContaining(this) != null || level.hasChunksAt(anchor.getX() - rollReach,
+                anchor.getZ() - rollReach, anchor.getX() + rollReach, anchor.getZ() + rollReach);
+    }
+
     private void unfurl() {
+        if (!areRollsLoaded()) {
+            return;
+        }
         List<FurledSailBlockEntity> rolls = findRolls(rollReach);
         if (rolls.isEmpty()) {
             // Every roll has been broken, so there is nothing left to let out.

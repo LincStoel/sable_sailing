@@ -1,11 +1,11 @@
 package com.lincstoel.sablesailing.sail;
 
+import com.simibubi.create.content.contraptions.StructureTransform;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.NbtUtils;
-import net.minecraft.world.level.block.Rotation;
 import net.minecraft.world.level.block.state.BlockState;
 import org.jetbrains.annotations.Nullable;
 
@@ -16,9 +16,8 @@ import org.jetbrains.annotations.Nullable;
  * @param data its block entity's data, if it has one
  */
 record PackedSailBlock(BlockPos offset, BlockState state, @Nullable CompoundTag data) {
-    PackedSailBlock rotate(Rotation rotation) {
-        return rotation == Rotation.NONE ? this
-                : new PackedSailBlock(offset.rotate(rotation), state.rotate(rotation), data);
+    PackedSailBlock turn(StructureTransform turn) {
+        return new PackedSailBlock(turn.apply(offset), turn.apply(state), data);
     }
 
     CompoundTag save() {

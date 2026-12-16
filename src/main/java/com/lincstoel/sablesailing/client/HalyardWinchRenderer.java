@@ -10,10 +10,7 @@ import com.mojang.blaze3d.vertex.VertexConsumer;
 import com.simibubi.create.content.kinetics.base.KineticBlockEntityRenderer;
 import com.simibubi.create.foundation.blockEntity.renderer.SmartBlockEntityRenderer;
 import dev.engine_room.flywheel.lib.model.baked.PartialModel;
-import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.HashMap;
-import java.util.List;
 import java.util.Map;
 import java.util.WeakHashMap;
 import net.createmod.catnip.render.CachedBuffers;
@@ -28,8 +25,9 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.Direction.Axis;
 import net.minecraft.util.Mth;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.state.BlockState;
-import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplate.StructureBlockInfo;
+import org.jetbrains.annotations.Nullable;
 
 /** Draws the turning shaft and rope drum, and the rolls growing along the sail's edge while it is being taken in. */
 public class HalyardWinchRenderer extends SmartBlockEntityRenderer<HalyardWinchBlockEntity> {
@@ -79,7 +77,12 @@ public class HalyardWinchRenderer extends SmartBlockEntityRenderer<HalyardWinchB
         Axis compactAxis = sail.layout().compactAxis();
         // A roll's width grows with the square root of the cloth wound into it.
         float size = Mth.sqrt(1 - openness);
-        rolls.computeIfAbsent(sail, HalyardWinchRenderer::findRolls).forEach((roll, state) -> {
+        Map<SailLayout.Roll, BlockState> states =
+                rolls.computeIfAbsent(sail, key -> findRolls(winch.getLevel(), winch.getBlockPos().relative(facing), key));
+        if (states == null) {
+            return;
+        }
+        states.forEach((roll, state) -> {
             BlockPos offset = roll.pos().relative(facing);
             pose.pushPose();
             pose.translate(offset.getX() + 0.5, offset.getY() + 0.5, offset.getZ() + 0.5);
@@ -101,16 +104,13 @@ public class HalyardWinchRenderer extends SmartBlockEntityRenderer<HalyardWinchB
         });
     }
 
-    private static Map<SailLayout.Roll, BlockState> findRolls(SailContraption sail) {
-        List<SailLayout.Roll> places = sail.layout().rolls();
-        Map<SailLayout.Roll, List<StructureBlockInfo>> shares = new HashMap<>();
-        for (StructureBlockInfo block : sail.getBlocks().values()) {
-            places.stream().min(Comparator.comparingInt(roll -> roll.pos().distManhattan(block.pos())))
-                    .ifPresent(roll -> shares.computeIfAbsent(roll, key -> new ArrayList<>()).add(block));
-        }
+    /** Null if there is no room for any, so that it's worked out again once something has been cleared away. */
+    @Nullable
+    private static Map<SailLayout.Roll, BlockState> findRolls(Level level, BlockPos anchor, SailContraption sail) {
         Map<SailLayout.Roll, BlockState> states = new HashMap<>();
-        shares.forEach((roll, blocks) -> states.put(roll, HalyardWinchBlockEntity.rollState(sail, roll, blocks)));
-        return states;
+        HalyardWinchBlockEntity.shareOut(level, anchor, sail).forEach((roll, blocks) ->
+                states.put(roll, HalyardWinchBlockEntity.rollState(sail, roll, blocks)));
+        return states.isEmpty() ? null : states;
     }
 
     @Override

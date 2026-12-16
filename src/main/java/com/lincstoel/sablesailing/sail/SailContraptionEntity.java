@@ -4,6 +4,9 @@ import com.lincstoel.sablesailing.SailingRegistry;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.simibubi.create.content.contraptions.ControlledContraptionEntity;
 import dev.ryanhcode.sable.api.block.BlockSubLevelLiftProvider;
+import dev.ryanhcode.sable.api.physics.PhysicsPipeline;
+import dev.ryanhcode.sable.api.sublevel.KinematicContraption;
+import dev.ryanhcode.sable.sublevel.system.SubLevelPhysicsSystem;
 import java.util.Map;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction.Axis;
@@ -16,6 +19,9 @@ import net.neoforged.api.distmarker.OnlyIn;
 public class SailContraptionEntity extends ControlledContraptionEntity {
     /** Squeezing it completely flat would leave nothing to light. */
     private static final float THINNEST = 0.02f;
+
+    /** Whether Sable's physics was last told that ships bump into the sail. */
+    private boolean solid;
 
     public SailContraptionEntity(EntityType<?> type, Level level) {
         super(type, level);
@@ -45,11 +51,41 @@ public class SailContraptionEntity extends ControlledContraptionEntity {
         return Map.of();
     }
 
+    /**
+     * Takes the place of another of Sable's methods, which says whether ships bump into the sail. They pass by one that
+     * is part-way in, as everything else does. Sable only asks when it adds the sail to its physics.
+     */
+    @SuppressWarnings("unused")
+    public boolean sable$shouldCollide() {
+        return solid = openness(1) >= 1;
+    }
+
+    @Override
+    public void tick() {
+        super.tick();
+        // Sable adds the sail to its physics on its first tick, and works out its mass just before.
+        KinematicContraption body = (KinematicContraption) this;
+        if (!level().isClientSide && !isRemoved() && body.sable$getMassTracker() != null && solid != (openness(1) >= 1)) {
+            PhysicsPipeline physics = SubLevelPhysicsSystem.require(level()).getPipeline();
+            physics.remove(body);
+            physics.add(body);
+        }
+    }
+
+    /** Lets the winch know if the sail is gone for good, such as by a command. */
+    @Override
+    public void remove(RemovalReason reason) {
+        super.remove(reason);
+        if (reason.shouldDestroy() && !level().isClientSide && getController() instanceof HalyardWinchBlockEntity winch) {
+            winch.onSailGone(this);
+        }
+    }
+
     @Override
     public void disassemble() {
         // Also called by the Physics Assembler, which unpacks every contraption on a ship before moving it.
         if (isAlive() && !level().isClientSide && getController() instanceof HalyardWinchBlockEntity winch) {
-            winch.onSailUnpacked(this);
+            winch.onSailGone(this);
         }
         super.disassemble();
     }

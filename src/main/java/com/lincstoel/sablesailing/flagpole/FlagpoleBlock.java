@@ -102,8 +102,10 @@ public class FlagpoleBlock extends BaseEntityBlock {
             top.move(Direction.UP);
         }
         if (level.isOutsideBuildHeight(top) || !level.getBlockState(top).canBeReplaced()
+                || !level.isUnobstructed(defaultBlockState(), top, CollisionContext.of(player))
                 || !level.mayInteract(player, top) || !(stack.getItem() instanceof BlockItem)) {
-            return ItemInteractionResult.FAIL;
+            // Failing would let the item go on to place a pole beside this one instead.
+            return ItemInteractionResult.CONSUME;
         }
         if (!level.isClientSide) {
             level.setBlockAndUpdate(top, defaultBlockState());

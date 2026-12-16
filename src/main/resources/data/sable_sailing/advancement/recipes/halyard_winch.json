@@ -6,7 +6,10 @@
       "conditions": {
         "items": [
           {
-            "items": "#create:windmill_sails"
+            "items": [
+              "create:sail_frame",
+              "create:white_sail"
+            ]
           }
         ]
       }
