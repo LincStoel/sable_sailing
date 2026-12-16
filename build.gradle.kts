@@ -12,6 +12,9 @@ base {
 
 java.toolchain.languageVersion = JavaLanguageVersion.of(21)
 
+// The GameTests. Every dev run loads them as part of the mod; the released jar is built from main alone.
+val dev: SourceSet = sourceSets.create("dev")
+
 neoForge {
     enable {
         version = property("neo_version") as String
@@ -25,9 +28,12 @@ neoForge {
         minecraftVersion = property("parchment_minecraft_version") as String
     }
 
+    addModdingDependenciesTo(dev)
+
     mods {
         register(property("mod_id") as String) {
             sourceSet(sourceSets.main.get())
+            sourceSet(dev)
         }
     }
 
@@ -40,6 +46,12 @@ neoForge {
             server()
             gameDirectory = layout.projectDirectory.dir("run-server")
             programArgument("--nogui")
+        }
+        // Runs every GameTest, then exits with the number that failed.
+        register("gameTestServer") {
+            type = "gameTestServer"
+            gameDirectory = layout.projectDirectory.dir("run-gametest")
+            systemProperty("neoforge.enabledGameTestNamespaces", property("mod_id") as String)
         }
         configureEach {
             systemProperty("forge.logging.markers", "REGISTRIES")
@@ -57,21 +69,36 @@ repositories {
     }
 }
 
-// Sable, compiled against, and loaded at runtime from the run folders' mods/ (see the copy tasks below), so its
-// jar-in-jar dependencies (Veil, Sable Companion, Rapier) resolve exactly as they do in a real instance.
+fun modrinth(project: String, versionProperty: String) = "maven.modrinth:$project:${property(versionProperty)}"
+
+// Sable and Create, compiled against, and loaded at runtime from the run folders' mods/ (see the copy tasks below), so
+// their jar-in-jar dependencies (Veil, Sable Companion, Rapier, Flywheel, Ponder, Registrate) resolve exactly as they
+// do in a real instance.
 val sableMod: Configuration by configurations.creating
+val createMod: Configuration by configurations.creating
+// Create Aeronautics is only run, never compiled against: it brings the Physics Assembler and honey glue.
+val aeronauticsMod: Configuration by configurations.creating
 
 configurations.compileOnly {
-    extendsFrom(sableMod)
+    extendsFrom(sableMod, createMod)
 }
+configurations.named(dev.compileOnlyConfigurationName) { extendsFrom(configurations.compileOnly.get()) }
 
 dependencies {
-    sableMod("maven.modrinth:sable:${property("sable_version")}") { isTransitive = false }
-    // Sable's sub-level classes extend Sable Companion's, and its registries are Veil's. Both are jar-in-jars, so they
-    // are taken out of Sable's jar for compiling.
+    sableMod(modrinth("sable", "sable_version")) { isTransitive = false }
+    createMod(modrinth("create", "create_version")) { isTransitive = false }
+    aeronauticsMod(modrinth("create-aeronautics", "aeronautics_version")) { isTransitive = false }
+    // Classes that Sable's and Create's own extend or name in their signatures. They are jar-in-jars, so they are taken
+    // out of the mods' jars for compiling.
     compileOnly(files(sableMod.files.map { jar ->
         zipTree(jar).matching { include("META-INF/jarjar/sable-companion-*.jar", "META-INF/jarjar/veil-*.jar") }
     }))
+    compileOnly(files(createMod.files.map { jar ->
+        zipTree(jar).matching {
+            include("META-INF/jarjar/ponder-*.jar", "META-INF/jarjar/flywheel-*.jar", "META-INF/jarjar/Registrate-*.jar")
+        }
+    }))
+    "devImplementation"(sourceSets.main.get().output)
 
     testImplementation(platform("org.junit:junit-bom:6.0.0"))
     testImplementation("org.junit.jupiter:junit-jupiter")
@@ -82,19 +109,31 @@ tasks.test {
     useJUnitPlatform()
 }
 
-// Adds Sable to the run's mods folder before each run. A copy rather than a sync, so other mods dropped in by hand for
-// play-testing are left alone. It goes by a fixed name, so a version bump replaces the old jar.
-for ((run, dir) in listOf("Client" to "run", "Server" to "run-server")) {
+// Adds the dev mods to the run's mods folder before each run. A copy rather than a sync, so other mods dropped in by
+// hand for play-testing are left alone. They go by fixed names, so a version bump replaces the old jar.
+for ((run, dir) in listOf("Client" to "run", "Server" to "run-server", "GameTestServer" to "run-gametest")) {
     val copy = tasks.register<Copy>("copy${run}DevMods") {
         group = "mod development"
-        description = "Copies Sable into $dir/mods."
+        description = "Copies Sable, Create and Create Aeronautics into $dir/mods."
         from(sableMod) { rename { "sable.jar" } }
+        from(createMod) { rename { "create.jar" } }
+        from(aeronauticsMod) { rename { "create-aeronautics.jar" } }
         into(layout.projectDirectory.dir("$dir/mods"))
     }
     // The prepare task rather than the run task, so runs started from the IDE get it too.
     tasks.matching { it.name == "prepare${run}Run" }.configureEach {
         dependsOn(copy)
     }
+}
+
+// The GameTests always run in the same place, so ships and blocks saved by the last run would get in their way.
+val clearTestWorld = tasks.register<Delete>("clearGameTestWorld") {
+    group = "mod development"
+    description = "Deletes the world the GameTests last ran in."
+    delete(layout.projectDirectory.dir("run-gametest/world"))
+}
+tasks.matching { it.name == "prepareGameTestServerRun" }.configureEach {
+    dependsOn(clearTestWorld)
 }
 
 val modMetadataProperties = listOf(
@@ -104,6 +143,7 @@ val modMetadataProperties = listOf(
     "neo_version_range",
     "loader_version_range",
     "sable_version_range",
+    "create_version_range",
     "mod_id",
     "mod_name",
     "mod_license",

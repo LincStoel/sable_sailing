@@ -1,0 +1,10 @@
+{
+  "variants": {
+    "top=false": {
+      "model": "sable_sailing:block/flagpole"
+    },
+    "top=true": {
+      "model": "sable_sailing:block/flagpole_top"
+    }
+  }
+}

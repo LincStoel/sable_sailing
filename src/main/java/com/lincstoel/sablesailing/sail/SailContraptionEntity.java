@@ -1,0 +1,72 @@
+package com.lincstoel.sablesailing.sail;
+
+import com.lincstoel.sablesailing.SailingRegistry;
+import com.mojang.blaze3d.vertex.PoseStack;
+import com.simibubi.create.content.contraptions.ControlledContraptionEntity;
+import dev.ryanhcode.sable.api.block.BlockSubLevelLiftProvider;
+import java.util.Map;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction.Axis;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.level.Level;
+import net.neoforged.api.distmarker.Dist;
+import net.neoforged.api.distmarker.OnlyIn;
+
+/** A set sail in the world. It never moves from its winch; it only draws in towards it. */
+public class SailContraptionEntity extends ControlledContraptionEntity {
+    /** Squeezing it completely flat would leave nothing to light. */
+    private static final float THINNEST = 0.02f;
+
+    public SailContraptionEntity(EntityType<?> type, Level level) {
+        super(type, level);
+    }
+
+    static SailContraptionEntity create(Level level, HalyardWinchBlockEntity winch, SailContraption sail) {
+        SailContraptionEntity entity = new SailContraptionEntity(SailingRegistry.SAIL_ENTITY.get(), level);
+        entity.controllerPos = winch.getBlockPos();
+        entity.setContraption(sail);
+        entity.setRotationAxis(sail.getFacing().getAxis());
+        BlockPos anchor = winch.getBlockPos().relative(sail.getFacing());
+        entity.setPos(anchor.getX(), anchor.getY(), anchor.getZ());
+        return entity;
+    }
+
+    /** How far out the sail is, from 0 (furled) to 1 (fully set). */
+    float openness(float partialTick) {
+        return getController() instanceof HalyardWinchBlockEntity winch ? winch.openness(partialTick) : 1;
+    }
+
+    /**
+     * Takes the place of the method Sable mixes into every contraption. The winch pushes the whole sail itself, wool
+     * and all, so Sable's own lift and drag for Create's sails is left off.
+     */
+    @SuppressWarnings("unused")
+    public Map<BlockPos, BlockSubLevelLiftProvider.LiftProviderContext> sable$liftProviders() {
+        return Map.of();
+    }
+
+    @Override
+    public void disassemble() {
+        // Also called by the Physics Assembler, which unpacks every contraption on a ship before moving it.
+        if (isAlive() && !level().isClientSide && getController() instanceof HalyardWinchBlockEntity winch) {
+            winch.onSailUnpacked(this);
+        }
+        super.disassemble();
+    }
+
+    @Override
+    @OnlyIn(Dist.CLIENT)
+    public void applyLocalTransforms(PoseStack pose, float partialTick) {
+        super.applyLocalTransforms(pose, partialTick);
+        float openness = openness(partialTick);
+        if (openness >= 1 || !(contraption instanceof SailContraption sail)) {
+            return;
+        }
+        SailLayout layout = sail.layout();
+        Axis axis = layout.compactAxis();
+        float size = Math.max(openness, THINNEST);
+        double shift = layout.pivot() * (1 - size);
+        pose.translate(axis == Axis.X ? shift : 0, axis == Axis.Y ? shift : 0, axis == Axis.Z ? shift : 0);
+        pose.scale(axis == Axis.X ? size : 1, axis == Axis.Y ? size : 1, axis == Axis.Z ? size : 1);
+    }
+}

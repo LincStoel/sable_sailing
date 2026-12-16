@@ -1,0 +1,420 @@
+{
+  "variants": {
+    "color=white,facing=up": {
+      "model": "sable_sailing:block/sail_canvas/white"
+    },
+    "color=white,facing=down": {
+      "model": "sable_sailing:block/sail_canvas/white",
+      "x": 180
+    },
+    "color=white,facing=north": {
+      "model": "sable_sailing:block/sail_canvas/white",
+      "x": 90
+    },
+    "color=white,facing=south": {
+      "model": "sable_sailing:block/sail_canvas/white",
+      "x": 90,
+      "y": 180
+    },
+    "color=white,facing=east": {
+      "model": "sable_sailing:block/sail_canvas/white",
+      "x": 90,
+      "y": 90
+    },
+    "color=white,facing=west": {
+      "model": "sable_sailing:block/sail_canvas/white",
+      "x": 90,
+      "y": 270
+    },
+    "color=orange,facing=up": {
+      "model": "sable_sailing:block/sail_canvas/orange"
+    },
+    "color=orange,facing=down": {
+      "model": "sable_sailing:block/sail_canvas/orange",
+      "x": 180
+    },
+    "color=orange,facing=north": {
+      "model": "sable_sailing:block/sail_canvas/orange",
+      "x": 90
+    },
+    "color=orange,facing=south": {
+      "model": "sable_sailing:block/sail_canvas/orange",
+      "x": 90,
+      "y": 180
+    },
+    "color=orange,facing=east": {
+      "model": "sable_sailing:block/sail_canvas/orange",
+      "x": 90,
+      "y": 90
+    },
+    "color=orange,facing=west": {
+      "model": "sable_sailing:block/sail_canvas/orange",
+      "x": 90,
+      "y": 270
+    },
+    "color=magenta,facing=up": {
+      "model": "sable_sailing:block/sail_canvas/magenta"
+    },
+    "color=magenta,facing=down": {
+      "model": "sable_sailing:block/sail_canvas/magenta",
+      "x": 180
+    },
+    "color=magenta,facing=north": {
+      "model": "sable_sailing:block/sail_canvas/magenta",
+      "x": 90
+    },
+    "color=magenta,facing=south": {
+      "model": "sable_sailing:block/sail_canvas/magenta",
+      "x": 90,
+      "y": 180
+    },
+    "color=magenta,facing=east": {
+      "model": "sable_sailing:block/sail_canvas/magenta",
+      "x": 90,
+      "y": 90
+    },
+    "color=magenta,facing=west": {
+      "model": "sable_sailing:block/sail_canvas/magenta",
+      "x": 90,
+      "y": 270
+    },
+    "color=light_blue,facing=up": {
+      "model": "sable_sailing:block/sail_canvas/light_blue"
+    },
+    "color=light_blue,facing=down": {
+      "model": "sable_sailing:block/sail_canvas/light_blue",
+      "x": 180
+    },
+    "color=light_blue,facing=north": {
+      "model": "sable_sailing:block/sail_canvas/light_blue",
+      "x": 90
+    },
+    "color=light_blue,facing=south": {
+      "model": "sable_sailing:block/sail_canvas/light_blue",
+      "x": 90,
+      "y": 180
+    },
+    "color=light_blue,facing=east": {
+      "model": "sable_sailing:block/sail_canvas/light_blue",
+      "x": 90,
+      "y": 90
+    },
+    "color=light_blue,facing=west": {
+      "model": "sable_sailing:block/sail_canvas/light_blue",
+      "x": 90,
+      "y": 270
+    },
+    "color=yellow,facing=up": {
+      "model": "sable_sailing:block/sail_canvas/yellow"
+    },
+    "color=yellow,facing=down": {
+      "model": "sable_sailing:block/sail_canvas/yellow",
+      "x": 180
+    },
+    "color=yellow,facing=north": {
+      "model": "sable_sailing:block/sail_canvas/yellow",
+      "x": 90
+    },
+    "color=yellow,facing=south": {
+      "model": "sable_sailing:block/sail_canvas/yellow",
+      "x": 90,
+      "y": 180
+    },
+    "color=yellow,facing=east": {
+      "model": "sable_sailing:block/sail_canvas/yellow",
+      "x": 90,
+      "y": 90
+    },
+    "color=yellow,facing=west": {
+      "model": "sable_sailing:block/sail_canvas/yellow",
+      "x": 90,
+      "y": 270
+    },
+    "color=lime,facing=up": {
+      "model": "sable_sailing:block/sail_canvas/lime"
+    },
+    "color=lime,facing=down": {
+      "model": "sable_sailing:block/sail_canvas/lime",
+      "x": 180
+    },
+    "color=lime,facing=north": {
+      "model": "sable_sailing:block/sail_canvas/lime",
+      "x": 90
+    },
+    "color=lime,facing=south": {
+      "model": "sable_sailing:block/sail_canvas/lime",
+      "x": 90,
+      "y": 180
+    },
+    "color=lime,facing=east": {
+      "model": "sable_sailing:block/sail_canvas/lime",
+      "x": 90,
+      "y": 90
+    },
+    "color=lime,facing=west": {
+      "model": "sable_sailing:block/sail_canvas/lime",
+      "x": 90,
+      "y": 270
+    },
+    "color=pink,facing=up": {
+      "model": "sable_sailing:block/sail_canvas/pink"
+    },
+    "color=pink,facing=down": {
+      "model": "sable_sailing:block/sail_canvas/pink",
+      "x": 180
+    },
+    "color=pink,facing=north": {
+      "model": "sable_sailing:block/sail_canvas/pink",
+      "x": 90
+    },
+    "color=pink,facing=south": {
+      "model": "sable_sailing:block/sail_canvas/pink",
+      "x": 90,
+      "y": 180
+    },
+    "color=pink,facing=east": {
+      "model": "sable_sailing:block/sail_canvas/pink",
+      "x": 90,
+      "y": 90
+    },
+    "color=pink,facing=west": {
+      "model": "sable_sailing:block/sail_canvas/pink",
+      "x": 90,
+      "y": 270
+    },
+    "color=gray,facing=up": {
+      "model": "sable_sailing:block/sail_canvas/gray"
+    },
+    "color=gray,facing=down": {
+      "model": "sable_sailing:block/sail_canvas/gray",
+      "x": 180
+    },
+    "color=gray,facing=north": {
+      "model": "sable_sailing:block/sail_canvas/gray",
+      "x": 90
+    },
+    "color=gray,facing=south": {
+      "model": "sable_sailing:block/sail_canvas/gray",
+      "x": 90,
+      "y": 180
+    },
+    "color=gray,facing=east": {
+      "model": "sable_sailing:block/sail_canvas/gray",
+      "x": 90,
+      "y": 90
+    },
+    "color=gray,facing=west": {
+      "model": "sable_sailing:block/sail_canvas/gray",
+      "x": 90,
+      "y": 270
+    },
+    "color=light_gray,facing=up": {
+      "model": "sable_sailing:block/sail_canvas/light_gray"
+    },
+    "color=light_gray,facing=down": {
+      "model": "sable_sailing:block/sail_canvas/light_gray",
+      "x": 180
+    },
+    "color=light_gray,facing=north": {
+      "model": "sable_sailing:block/sail_canvas/light_gray",
+      "x": 90
+    },
+    "color=light_gray,facing=south": {
+      "model": "sable_sailing:block/sail_canvas/light_gray",
+      "x": 90,
+      "y": 180
+    },
+    "color=light_gray,facing=east": {
+      "model": "sable_sailing:block/sail_canvas/light_gray",
+      "x": 90,
+      "y": 90
+    },
+    "color=light_gray,facing=west": {
+      "model": "sable_sailing:block/sail_canvas/light_gray",
+      "x": 90,
+      "y": 270
+    },
+    "color=cyan,facing=up": {
+      "model": "sable_sailing:block/sail_canvas/cyan"
+    },
+    "color=cyan,facing=down": {
+      "model": "sable_sailing:block/sail_canvas/cyan",
+      "x": 180
+    },
+    "color=cyan,facing=north": {
+      "model": "sable_sailing:block/sail_canvas/cyan",
+      "x": 90
+    },
+    "color=cyan,facing=south": {
+      "model": "sable_sailing:block/sail_canvas/cyan",
+      "x": 90,
+      "y": 180
+    },
+    "color=cyan,facing=east": {
+      "model": "sable_sailing:block/sail_canvas/cyan",
+      "x": 90,
+      "y": 90
+    },
+    "color=cyan,facing=west": {
+      "model": "sable_sailing:block/sail_canvas/cyan",
+      "x": 90,
+      "y": 270
+    },
+    "color=purple,facing=up": {
+      "model": "sable_sailing:block/sail_canvas/purple"
+    },
+    "color=purple,facing=down": {
+      "model": "sable_sailing:block/sail_canvas/purple",
+      "x": 180
+    },
+    "color=purple,facing=north": {
+      "model": "sable_sailing:block/sail_canvas/purple",
+      "x": 90
+    },
+    "color=purple,facing=south": {
+      "model": "sable_sailing:block/sail_canvas/purple",
+      "x": 90,
+      "y": 180
+    },
+    "color=purple,facing=east": {
+      "model": "sable_sailing:block/sail_canvas/purple",
+      "x": 90,
+      "y": 90
+    },
+    "color=purple,facing=west": {
+      "model": "sable_sailing:block/sail_canvas/purple",
+      "x": 90,
+      "y": 270
+    },
+    "color=blue,facing=up": {
+      "model": "sable_sailing:block/sail_canvas/blue"
+    },
+    "color=blue,facing=down": {
+      "model": "sable_sailing:block/sail_canvas/blue",
+      "x": 180
+    },
+    "color=blue,facing=north": {
+      "model": "sable_sailing:block/sail_canvas/blue",
+      "x": 90
+    },
+    "color=blue,facing=south": {
+      "model": "sable_sailing:block/sail_canvas/blue",
+      "x": 90,
+      "y": 180
+    },
+    "color=blue,facing=east": {
+      "model": "sable_sailing:block/sail_canvas/blue",
+      "x": 90,
+      "y": 90
+    },
+    "color=blue,facing=west": {
+      "model": "sable_sailing:block/sail_canvas/blue",
+      "x": 90,
+      "y": 270
+    },
+    "color=brown,facing=up": {
+      "model": "sable_sailing:block/sail_canvas/brown"
+    },
+    "color=brown,facing=down": {
+      "model": "sable_sailing:block/sail_canvas/brown",
+      "x": 180
+    },
+    "color=brown,facing=north": {
+      "model": "sable_sailing:block/sail_canvas/brown",
+      "x": 90
+    },
+    "color=brown,facing=south": {
+      "model": "sable_sailing:block/sail_canvas/brown",
+      "x": 90,
+      "y": 180
+    },
+    "color=brown,facing=east": {
+      "model": "sable_sailing:block/sail_canvas/brown",
+      "x": 90,
+      "y": 90
+    },
+    "color=brown,facing=west": {
+      "model": "sable_sailing:block/sail_canvas/brown",
+      "x": 90,
+      "y": 270
+    },
+    "color=green,facing=up": {
+      "model": "sable_sailing:block/sail_canvas/green"
+    },
+    "color=green,facing=down": {
+      "model": "sable_sailing:block/sail_canvas/green",
+      "x": 180
+    },
+    "color=green,facing=north": {
+      "model": "sable_sailing:block/sail_canvas/green",
+      "x": 90
+    },
+    "color=green,facing=south": {
+      "model": "sable_sailing:block/sail_canvas/green",
+      "x": 90,
+      "y": 180
+    },
+    "color=green,facing=east": {
+      "model": "sable_sailing:block/sail_canvas/green",
+      "x": 90,
+      "y": 90
+    },
+    "color=green,facing=west": {
+      "model": "sable_sailing:block/sail_canvas/green",
+      "x": 90,
+      "y": 270
+    },
+    "color=red,facing=up": {
+      "model": "sable_sailing:block/sail_canvas/red"
+    },
+    "color=red,facing=down": {
+      "model": "sable_sailing:block/sail_canvas/red",
+      "x": 180
+    },
+    "color=red,facing=north": {
+      "model": "sable_sailing:block/sail_canvas/red",
+      "x": 90
+    },
+    "color=red,facing=south": {
+      "model": "sable_sailing:block/sail_canvas/red",
+      "x": 90,
+      "y": 180
+    },
+    "color=red,facing=east": {
+      "model": "sable_sailing:block/sail_canvas/red",
+      "x": 90,
+      "y": 90
+    },
+    "color=red,facing=west": {
+      "model": "sable_sailing:block/sail_canvas/red",
+      "x": 90,
+      "y": 270
+    },
+    "color=black,facing=up": {
+      "model": "sable_sailing:block/sail_canvas/black"
+    },
+    "color=black,facing=down": {
+      "model": "sable_sailing:block/sail_canvas/black",
+      "x": 180
+    },
+    "color=black,facing=north": {
+      "model": "sable_sailing:block/sail_canvas/black",
+      "x": 90
+    },
+    "color=black,facing=south": {
+      "model": "sable_sailing:block/sail_canvas/black",
+      "x": 90,
+      "y": 180
+    },
+    "color=black,facing=east": {
+      "model": "sable_sailing:block/sail_canvas/black",
+      "x": 90,
+      "y": 90
+    },
+    "color=black,facing=west": {
+      "model": "sable_sailing:block/sail_canvas/black",
+      "x": 90,
+      "y": 270
+    }
+  }
+}

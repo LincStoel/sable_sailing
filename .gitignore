@@ -44,6 +44,7 @@ bin/
 ### Minecraft runs ###
 run/
 run-server/
+run-gametest/
 runs/
 logs/
 .idea/workspace.xml

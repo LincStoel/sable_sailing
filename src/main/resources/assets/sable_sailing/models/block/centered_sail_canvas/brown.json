@@ -1,0 +1,6 @@
+{
+  "parent": "sable_sailing:block/centered_sail_canvas/cloth",
+  "textures": {
+    "cloth": "create:block/sail/canvas_brown"
+  }
+}

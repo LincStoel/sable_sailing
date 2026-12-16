@@ -1,0 +1,7 @@
+{
+  "parent": "sable_sailing:block/furled_sail/along_z",
+  "textures": {
+    "cloth": "minecraft:block/lime_wool",
+    "end": "create:block/sail/canvas_lime"
+  }
+}

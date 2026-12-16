@@ -1,0 +1,533 @@
+package com.lincstoel.sablesailing.sail;
+
+import com.google.common.collect.ImmutableList;
+import com.lincstoel.sablesailing.SailingConfig;
+import com.lincstoel.sablesailing.SailingRegistry;
+import com.lincstoel.sablesailing.wind.Wind;
+import com.simibubi.create.AllSoundEvents;
+import com.simibubi.create.content.contraptions.AbstractContraptionEntity;
+import com.simibubi.create.content.contraptions.AssemblyException;
+import com.simibubi.create.content.contraptions.ControlledContraptionEntity;
+import com.simibubi.create.content.contraptions.IControlContraption;
+import com.simibubi.create.content.contraptions.IDisplayAssemblyExceptions;
+import com.simibubi.create.content.kinetics.base.DirectionalAxisKineticBlock;
+import com.simibubi.create.content.kinetics.base.DirectionalKineticBlock;
+import com.simibubi.create.content.kinetics.base.KineticBlockEntity;
+import com.simibubi.create.foundation.blockEntity.behaviour.BlockEntityBehaviour;
+import com.simibubi.create.foundation.blockEntity.behaviour.CenteredSideValueBoxTransform;
+import com.simibubi.create.foundation.blockEntity.behaviour.ValueSettingsBoard;
+import com.simibubi.create.foundation.blockEntity.behaviour.ValueSettingsFormatter;
+import com.simibubi.create.foundation.blockEntity.behaviour.scrollValue.ScrollValueBehaviour;
+import com.simibubi.create.foundation.utility.CreateLang;
+import com.simibubi.create.foundation.utility.ServerSpeedProvider;
+import dev.ryanhcode.sable.api.block.BlockEntitySubLevelActor;
+import dev.ryanhcode.sable.api.physics.force.QueuedForceGroup;
+import dev.ryanhcode.sable.api.physics.handle.RigidBodyHandle;
+import dev.ryanhcode.sable.sublevel.ServerSubLevel;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.EnumMap;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import net.minecraft.ChatFormatting;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.core.HolderLookup;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.network.chat.Component;
+import net.minecraft.sounds.SoundEvents;
+import net.minecraft.sounds.SoundSource;
+import net.minecraft.util.Mth;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.DyeColor;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplate.StructureBlockInfo;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.BlockHitResult;
+import org.jetbrains.annotations.Nullable;
+
+public class HalyardWinchBlockEntity extends KineticBlockEntity
+        implements IControlContraption, IDisplayAssemblyExceptions, BlockEntitySubLevelActor {
+    /** One step of the slider that sets how far the shaft turns to furl the sail. */
+    private static final int DEGREES_PER_STEP = 45;
+    private static final int MAX_STEPS = 64;
+    private static final int DEFAULT_STEPS = 8;
+    /** Where a sail with no room for its rolls stops: nearly in, but still out. */
+    private static final float JAMMED = 0.02f;
+    /** How far from a new winch to look for rolls left behind by the one it replaces. */
+    private static final int ADOPT_REACH = 64;
+
+    private enum State {
+        /** The sail, if there is one, is ordinary blocks. */
+        LOOSE,
+        /** The sail is a contraption, wholly or partly out. */
+        SET,
+        /** The sail is rolled up in {@link FurledSailBlock}s. */
+        FURLED
+    }
+
+    private State state = State.LOOSE;
+    /** How far out the sail is, from 0 (furled) to 1 (fully set). */
+    private float openness = 1;
+    private float previousOpenness = 1;
+    /** On the client, what the server last said, kept moving in between; {@link #openness} eases towards it. */
+    private float serverOpenness = 1;
+    /** How far the furthest roll is from the one at the winch. */
+    private int rollReach;
+    private int windBlocks;
+    @Nullable
+    private AssemblyException lastException;
+
+    private ScrollValueBehaviour turns;
+    @Nullable
+    private SailContraptionEntity sail;
+    @Nullable
+    private List<SailForce.Cloth> cloth;
+
+    public HalyardWinchBlockEntity(BlockPos pos, BlockState blockState) {
+        super(SailingRegistry.HALYARD_WINCH_BE.get(), pos, blockState);
+        setLazyTickRate(3);
+    }
+
+    @Override
+    public void addBehaviours(List<BlockEntityBehaviour> behaviours) {
+        super.addBehaviours(behaviours);
+        turns = new TurnsBehaviour(this);
+        behaviours.add(turns);
+    }
+
+    private Direction facing() {
+        return getBlockState().getValue(DirectionalKineticBlock.FACING);
+    }
+
+    /** Where the winch touches its sail. */
+    private BlockPos anchor() {
+        return worldPosition.relative(facing());
+    }
+
+    public boolean isFurled() {
+        return state == State.FURLED;
+    }
+
+    public boolean isSet() {
+        return state == State.SET;
+    }
+
+    public float openness(float partialTick) {
+        return state == State.FURLED ? 0 : Mth.lerp(partialTick, previousOpenness, openness);
+    }
+
+    @Nullable
+    public SailContraption sail() {
+        return sail != null && sail.getContraption() instanceof SailContraption contraption ? contraption : null;
+    }
+
+    // Assembling
+
+    void toggleAssembled(Player player) {
+        if (state == State.SET && sail == null) {
+            // Another contraption, such as one on a Mechanical Bearing, picked up the winch and left its sail as blocks.
+            state = State.LOOSE;
+        }
+        switch (state) {
+            case LOOSE -> assemble();
+            case SET -> {
+                if (openness >= 1) {
+                    unpackSail();
+                } else {
+                    player.displayClientMessage(Component.translatable("sable_sailing.winch.unfurl_first"), true);
+                }
+            }
+            case FURLED -> player.displayClientMessage(Component.translatable("sable_sailing.winch.unfurl_first"), true);
+        }
+    }
+
+    public void assemble() {
+        if (adoptRolls()) {
+            return;
+        }
+        SailContraption contraption = new SailContraption(facing());
+        try {
+            if (!contraption.assemble(level, worldPosition)) {
+                return;
+            }
+            lastException = null;
+        } catch (AssemblyException e) {
+            lastException = e;
+            sendData();
+            return;
+        }
+        contraption.takeFromWorld(level);
+        openness = 1;
+        hoist(contraption);
+        AllSoundEvents.CONTRAPTION_ASSEMBLE.playOnServer(level, worldPosition);
+    }
+
+    /** Takes charge of a furled sail whose winch was broken, if this one has been put in its place. */
+    private boolean adoptRolls() {
+        List<FurledSailBlockEntity> rolls = findRolls(ADOPT_REACH);
+        if (rolls.isEmpty()) {
+            return false;
+        }
+        state = State.FURLED;
+        openness = 0;
+        rollReach = ADOPT_REACH;
+        windBlocks = (int) rolls.stream().flatMap(roll -> roll.sails().stream())
+                .filter(block -> SailBlocks.catchesWind(block.state())).count();
+        lastException = null;
+        notifyUpdate();
+        return true;
+    }
+
+    private void hoist(SailContraption contraption) {
+        sail = SailContraptionEntity.create(level, this, contraption);
+        cloth = null;
+        state = State.SET;
+        level.addFreshEntity(sail);
+        windBlocks = cloth().size();
+        notifyUpdate();
+    }
+
+    /** Turns a set sail back into ordinary blocks, all the way out. */
+    public void unpackSail() {
+        if (sail != null) {
+            sail.disassemble();
+        }
+    }
+
+    void onSailUnpacked(SailContraptionEntity entity) {
+        if (entity == sail) {
+            sail = null;
+            cloth = null;
+            state = State.LOOSE;
+            openness = 1;
+            windBlocks = 0;
+            notifyUpdate();
+        }
+    }
+
+    @Override
+    public void remove() {
+        if (!level.isClientSide) {
+            unpackSail();
+        }
+        super.remove();
+    }
+
+    // Furling
+
+    /** How much a tick's turning lets the sail out, or if negative, takes it in. */
+    private float opennessPerTick() {
+        return convertToAngular(getSpeed()) / (turns.getValue() * DEGREES_PER_STEP);
+    }
+
+    @Override
+    public void tick() {
+        super.tick();
+        previousOpenness = openness;
+        if (level.isClientSide) {
+            if (state == State.SET) {
+                serverOpenness = Mth.clamp(serverOpenness + opennessPerTick() * ServerSpeedProvider.get(), 0, 1);
+                openness = Math.abs(serverOpenness - openness) < 0.002f ? serverOpenness
+                        : Mth.lerp(0.5f, openness, serverOpenness);
+            }
+            return;
+        }
+        float change = opennessPerTick();
+        if (change == 0) {
+            return;
+        }
+        if (state == State.SET && sail != null) {
+            float before = openness;
+            openness = Mth.clamp(openness + change, 0, 1);
+            if (openness == 0) {
+                furl();
+            } else if (openness == 1 && before < 1) {
+                level.playSound(null, worldPosition, SoundEvents.WOOL_PLACE, SoundSource.BLOCKS, 1f, 0.6f);
+                notifyUpdate();
+            }
+        } else if (state == State.FURLED && change > 0) {
+            unfurl();
+        }
+    }
+
+    @Override
+    public void lazyTick() {
+        super.lazyTick();
+        if (!level.isClientSide && state == State.SET && getSpeed() != 0) {
+            notifyUpdate();
+        }
+    }
+
+    /** Swaps the sail for rolls along its edge, each taking the blocks nearest to it. */
+    private void furl() {
+        SailContraption contraption = sail();
+        BlockPos anchor = anchor();
+        List<SailLayout.Roll> rolls = contraption.layout().rolls().stream()
+                .filter(roll -> level.getBlockState(anchor.offset(roll.pos())).canBeReplaced())
+                .toList();
+        if (rolls.isEmpty()) {
+            openness = JAMMED;
+            if (lastException == null) {
+                lastException = SailAssemblyException.noRoom();
+                notifyUpdate();
+            }
+            return;
+        }
+        Map<SailLayout.Roll, List<StructureBlockInfo>> shares = new HashMap<>();
+        for (StructureBlockInfo block : contraption.getBlocks().values()) {
+            SailLayout.Roll nearest = rolls.stream()
+                    .min(Comparator.comparingInt(roll -> roll.pos().distManhattan(block.pos()))).orElseThrow();
+            shares.computeIfAbsent(nearest, roll -> new ArrayList<>()).add(block);
+        }
+        SailLayout.Roll atWinch = shares.keySet().stream()
+                .min(Comparator.comparingInt(roll -> roll.pos().distManhattan(BlockPos.ZERO))).orElseThrow();
+
+        SailContraptionEntity furled = sail;
+        sail = null;
+        cloth = null;
+        state = State.FURLED;
+        openness = 0;
+        rollReach = 0;
+        lastException = null;
+        furled.discard();
+        shares.forEach((roll, blocks) -> {
+            BlockPos pos = anchor.offset(roll.pos());
+            level.setBlock(pos, rollState(contraption, roll, blocks), Block.UPDATE_ALL);
+            if (level.getBlockEntity(pos) instanceof FurledSailBlockEntity holder) {
+                holder.store(worldPosition.subtract(pos),
+                        blocks.stream().map(block -> new PackedSailBlock(block.pos().subtract(roll.pos()),
+                                block.state(), block.nbt())).toList(),
+                        roll != atWinch ? List.of() : contraption.glue().stream()
+                                .map(box -> box.move(BlockPos.ZERO.subtract(roll.pos()))).toList());
+            }
+            for (Direction.Axis axis : Direction.Axis.values()) {
+                rollReach = Math.max(rollReach, Math.abs(roll.pos().get(axis)));
+            }
+        });
+        level.playSound(null, worldPosition, SoundEvents.LEASH_KNOT_PLACE, SoundSource.BLOCKS, 1f, 0.8f);
+        notifyUpdate();
+    }
+
+    /** The roll that a stretch of sail makes. It is a thick one if any full block is drawn up through it. */
+    public static BlockState rollState(SailContraption sail, SailLayout.Roll roll, List<StructureBlockInfo> blocks) {
+        Direction.Axis compactAxis = sail.layout().compactAxis();
+        boolean thick = blocks.stream().anyMatch(block -> {
+            BlockPos apart = block.pos().subtract(roll.pos());
+            return apart.equals(BlockPos.ZERO.relative(compactAxis, apart.get(compactAxis))) && SailBlocks.isThick(block.state());
+        });
+        return SailingRegistry.FURLED_SAIL.get().defaultBlockState()
+                .setValue(FurledSailBlock.FACING, sail.getFacing().getOpposite())
+                .setValue(FurledSailBlock.ALONG, roll.along())
+                .setValue(FurledSailBlock.COLOR, mainColor(blocks))
+                .setValue(FurledSailBlock.THICK, thick);
+    }
+
+    /** The most common colour of a stretch of sail. */
+    private static DyeColor mainColor(List<StructureBlockInfo> blocks) {
+        Map<DyeColor, Integer> counts = new EnumMap<>(DyeColor.class);
+        for (StructureBlockInfo block : blocks) {
+            DyeColor color = SailBlocks.color(block.state());
+            if (color != null) {
+                counts.merge(color, 1, Integer::sum);
+            }
+        }
+        return counts.entrySet().stream().max(Map.Entry.comparingByValue()).map(Map.Entry::getKey).orElse(DyeColor.WHITE);
+    }
+
+    /** This winch's rolls, which are all level with the block it touches. */
+    private List<FurledSailBlockEntity> findRolls(int reach) {
+        List<FurledSailBlockEntity> rolls = new ArrayList<>();
+        BlockPos anchor = anchor();
+        Direction.Axis axis = facing().getAxis();
+        BlockPos corner = new BlockPos(axis == Direction.Axis.X ? 0 : reach, axis == Direction.Axis.Y ? 0 : reach,
+                axis == Direction.Axis.Z ? 0 : reach);
+        for (BlockPos pos : BlockPos.betweenClosed(anchor.subtract(corner), anchor.offset(corner))) {
+            if (!level.isLoaded(pos)) {
+                continue;
+            }
+            BlockState block = level.getBlockState(pos);
+            if (block.is(SailingRegistry.FURLED_SAIL) && block.getValue(FurledSailBlock.FACING) == facing().getOpposite()
+                    && level.getBlockEntity(pos) instanceof FurledSailBlockEntity roll && roll.belongsTo(worldPosition)) {
+                rolls.add(roll);
+            }
+        }
+        return rolls;
+    }
+
+    private void unfurl() {
+        List<FurledSailBlockEntity> rolls = findRolls(rollReach);
+        if (rolls.isEmpty()) {
+            // Every roll has been broken, so there is nothing left to let out.
+            state = State.LOOSE;
+            openness = 1;
+            windBlocks = 0;
+            notifyUpdate();
+            return;
+        }
+        SailContraption contraption = new SailContraption(facing());
+        contraption.unroll(level, anchor(), rolls);
+        for (FurledSailBlockEntity roll : rolls) {
+            roll.clearContent();
+            level.setBlock(roll.getBlockPos(), Blocks.AIR.defaultBlockState(), Block.UPDATE_ALL);
+        }
+        openness = Math.min(opennessPerTick(), 1);
+        hoist(contraption);
+        level.playSound(null, worldPosition, SoundEvents.WOOL_BREAK, SoundSource.BLOCKS, 1f, 0.6f);
+    }
+
+    // Wind
+
+    private List<SailForce.Cloth> cloth() {
+        SailContraption contraption = sail();
+        if (contraption == null) {
+            return List.of();
+        }
+        if (cloth == null) {
+            cloth = contraption.cloth();
+        }
+        return cloth;
+    }
+
+    @Override
+    public void sable$physicsTick(ServerSubLevel ship, RigidBodyHandle body, double timeStep) {
+        if (state != State.SET || cloth().isEmpty()) {
+            return;
+        }
+        SailForce.Push push = SailForce.compute(ship, body, anchor(), cloth(), Wind.velocity(ship.getLevel()),
+                SailingConfig.SAIL_FORCE.get() * openness);
+        push.force().mul(timeStep);
+        push.torque().mul(timeStep);
+        QueuedForceGroup forces = ship.getOrCreateQueuedForceGroup(SailingRegistry.WIND_FORCE.get());
+        forces.getForceTotal().applyLinearAndAngularImpulse(push.force(), push.torque());
+        forces.recordPointForce(push.center(), push.force());
+    }
+
+    // Contraption control
+
+    @Override
+    public void attach(ControlledContraptionEntity entity) {
+        if (entity instanceof SailContraptionEntity sailEntity && (sail == null || sail.isRemoved())) {
+            sail = sailEntity;
+            cloth = null;
+            if (!level.isClientSide && state != State.SET) {
+                state = State.SET;
+                notifyUpdate();
+            }
+        }
+    }
+
+    @Override
+    public boolean isAttachedTo(AbstractContraptionEntity entity) {
+        return sail == entity;
+    }
+
+    @Override
+    public void onStall() {
+    }
+
+    @Override
+    public boolean isValid() {
+        return !isRemoved();
+    }
+
+    @Override
+    public BlockPos getBlockPosition() {
+        return worldPosition;
+    }
+
+    @Override
+    @Nullable
+    public AssemblyException getLastAssemblyException() {
+        return lastException;
+    }
+
+    @Override
+    public boolean addToGoggleTooltip(List<Component> tooltip, boolean isPlayerSneaking) {
+        super.addToGoggleTooltip(tooltip, isPlayerSneaking);
+        if (state != State.LOOSE) {
+            CreateLang.builder().add(Component.translatable("sable_sailing.winch.sail_size", windBlocks)
+                    .withStyle(ChatFormatting.GRAY)).forGoggles(tooltip);
+            CreateLang.builder().add(Component.translatable("sable_sailing.winch.sail_out",
+                    Math.round(openness(1) * 100)).withStyle(ChatFormatting.AQUA)).forGoggles(tooltip, 1);
+        }
+        return true;
+    }
+
+    /** The rolls drawn while the sail is on its way in or out can be far from the winch. */
+    @Override
+    protected AABB createRenderBoundingBox() {
+        return super.createRenderBoundingBox().inflate(48);
+    }
+
+    @Override
+    protected void write(CompoundTag tag, HolderLookup.Provider registries, boolean clientPacket) {
+        super.write(tag, registries, clientPacket);
+        tag.putString("Sail", state.name());
+        tag.putFloat("Openness", openness);
+        tag.putInt("RollReach", rollReach);
+        tag.putInt("WindBlocks", windBlocks);
+        AssemblyException.write(tag, registries, lastException);
+    }
+
+    @Override
+    protected void read(CompoundTag tag, HolderLookup.Provider registries, boolean clientPacket) {
+        super.read(tag, registries, clientPacket);
+        State before = state;
+        state = tag.contains("Sail") ? State.valueOf(tag.getString("Sail")) : State.LOOSE;
+        rollReach = tag.getInt("RollReach");
+        windBlocks = tag.getInt("WindBlocks");
+        lastException = AssemblyException.read(tag, registries);
+        serverOpenness = tag.contains("Openness") ? tag.getFloat("Openness") : 1;
+        if (!clientPacket || state != before) {
+            openness = serverOpenness;
+            previousOpenness = serverOpenness;
+        }
+        if (clientPacket && state != State.SET) {
+            sail = null;
+        }
+    }
+
+    /** The slider on the winch's open sides. */
+    private static class TurnsBehaviour extends ScrollValueBehaviour {
+        TurnsBehaviour(HalyardWinchBlockEntity winch) {
+            super(Component.translatable("sable_sailing.winch.turns"), winch,
+                    new CenteredSideValueBoxTransform((blockState, side) ->
+                            side.getAxis() != blockState.getValue(DirectionalKineticBlock.FACING).getAxis()
+                                    && side.getAxis() != ((DirectionalAxisKineticBlock) blockState.getBlock())
+                                            .getRotationAxis(blockState)));
+            between(1, MAX_STEPS);
+            value = DEFAULT_STEPS;
+            withFormatter(TurnsBehaviour::degrees);
+        }
+
+        private static String degrees(int steps) {
+            return steps * DEGREES_PER_STEP + "°";
+        }
+
+        @Override
+        public ValueSettingsBoard createBoard(Player player, BlockHitResult hit) {
+            return new ValueSettingsBoard(label, MAX_STEPS, 360 / DEGREES_PER_STEP,
+                    ImmutableList.of(Component.translatable("sable_sailing.winch.turns.row")),
+                    new ValueSettingsFormatter(setting -> Component.literal(degrees(Math.max(1, setting.value())))));
+        }
+
+        /** Holding the button opens the slider; a click works the winch, as it does anywhere else on the block. */
+        @Override
+        public void onShortInteract(Player player, InteractionHand hand, Direction side, BlockHitResult hit) {
+            if (!getWorld().isClientSide && player.getItemInHand(hand).isEmpty()) {
+                ((HalyardWinchBlockEntity) blockEntity).toggleAssembled(player);
+            }
+        }
+
+        @Override
+        public void read(CompoundTag tag, HolderLookup.Provider registries, boolean clientPacket) {
+            super.read(tag, registries, clientPacket);
+            value = Mth.clamp(value == 0 ? DEFAULT_STEPS : value, 1, MAX_STEPS);
+        }
+    }
+}

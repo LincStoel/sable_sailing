@@ -1,0 +1,56 @@
+{
+  "variants": {
+    "axis_along_first=true,facing=up": {
+      "model": "sable_sailing:block/halyard_winch/along_x"
+    },
+    "axis_along_first=false,facing=up": {
+      "model": "sable_sailing:block/halyard_winch/along_z"
+    },
+    "axis_along_first=true,facing=down": {
+      "model": "sable_sailing:block/halyard_winch/along_x",
+      "x": 180
+    },
+    "axis_along_first=false,facing=down": {
+      "model": "sable_sailing:block/halyard_winch/along_z",
+      "x": 180
+    },
+    "axis_along_first=true,facing=north": {
+      "model": "sable_sailing:block/halyard_winch/along_x",
+      "x": 90
+    },
+    "axis_along_first=false,facing=north": {
+      "model": "sable_sailing:block/halyard_winch/along_z",
+      "x": 90
+    },
+    "axis_along_first=true,facing=south": {
+      "model": "sable_sailing:block/halyard_winch/along_x",
+      "x": 90,
+      "y": 180
+    },
+    "axis_along_first=false,facing=south": {
+      "model": "sable_sailing:block/halyard_winch/along_z",
+      "x": 90,
+      "y": 180
+    },
+    "axis_along_first=true,facing=east": {
+      "model": "sable_sailing:block/halyard_winch/along_z",
+      "x": 90,
+      "y": 90
+    },
+    "axis_along_first=false,facing=east": {
+      "model": "sable_sailing:block/halyard_winch/along_x",
+      "x": 90,
+      "y": 90
+    },
+    "axis_along_first=true,facing=west": {
+      "model": "sable_sailing:block/halyard_winch/along_z",
+      "x": 90,
+      "y": 270
+    },
+    "axis_along_first=false,facing=west": {
+      "model": "sable_sailing:block/halyard_winch/along_x",
+      "x": 90,
+      "y": 270
+    }
+  }
+}

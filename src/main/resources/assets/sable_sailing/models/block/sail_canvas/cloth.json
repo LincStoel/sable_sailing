@@ -1,0 +1,9 @@
+{
+  "parent": "minecraft:block/block",
+  "loader": "sable_sailing:sail_cloth",
+  "bottom": 9,
+  "top": 10,
+  "textures": {
+    "particle": "#cloth"
+  }
+}

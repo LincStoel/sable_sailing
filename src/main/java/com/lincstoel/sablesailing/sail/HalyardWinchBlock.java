@@ -1,0 +1,91 @@
+package com.lincstoel.sablesailing.sail;
+
+import com.lincstoel.sablesailing.SailingRegistry;
+import com.simibubi.create.content.kinetics.base.DirectionalAxisKineticBlock;
+import com.simibubi.create.foundation.block.IBE;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.InteractionResult;
+import net.minecraft.world.ItemInteractionResult;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.context.BlockPlaceContext;
+import net.minecraft.world.item.context.UseOnContext;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.entity.BlockEntityType;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.BlockHitResult;
+
+/**
+ * Takes in and lets out the sail it touches. Right-clicking it assembles the sail like any Create contraption, and
+ * turning its shaft furls or unfurls it.
+ */
+public class HalyardWinchBlock extends DirectionalAxisKineticBlock implements IBE<HalyardWinchBlockEntity> {
+    public HalyardWinchBlock(Properties properties) {
+        super(properties);
+    }
+
+    /** Turns to the sail it is placed on, or else any sail beside it, or else away from the block it is placed on. */
+    @Override
+    protected Direction getFacingForPlacement(BlockPlaceContext context) {
+        Direction clicked = context.getClickedFace().getOpposite();
+        Direction facing = null;
+        if (touchesSail(context, clicked)) {
+            facing = clicked;
+        } else {
+            for (Direction side : Direction.values()) {
+                if (facing == null && touchesSail(context, side)) {
+                    facing = side;
+                }
+            }
+        }
+        if (facing == null) {
+            facing = clicked.getOpposite();
+        }
+        return context.getPlayer() != null && context.getPlayer().isShiftKeyDown() ? facing.getOpposite() : facing;
+    }
+
+    private static boolean touchesSail(BlockPlaceContext context, Direction side) {
+        return SailBlocks.catchesWind(context.getLevel().getBlockState(context.getClickedPos().relative(side)));
+    }
+
+    @Override
+    protected ItemInteractionResult useItemOn(ItemStack stack, BlockState state, Level level, BlockPos pos,
+            Player player, InteractionHand hand, BlockHitResult hit) {
+        if (!player.mayBuild() || player.isShiftKeyDown()) {
+            return ItemInteractionResult.FAIL;
+        }
+        if (!stack.isEmpty()) {
+            return ItemInteractionResult.PASS_TO_DEFAULT_BLOCK_INTERACTION;
+        }
+        if (!level.isClientSide) {
+            withBlockEntityDo(level, pos, winch -> winch.toggleAssembled(player));
+        }
+        return ItemInteractionResult.SUCCESS;
+    }
+
+    /** Turning the winch would leave its sail behind, so a set sail is unpacked first and a furled one holds it still. */
+    @Override
+    public InteractionResult onWrenched(BlockState state, UseOnContext context) {
+        Level level = context.getLevel();
+        HalyardWinchBlockEntity winch = getBlockEntity(level, context.getClickedPos());
+        if (winch != null && winch.isFurled()) {
+            return InteractionResult.FAIL;
+        }
+        if (winch != null && !level.isClientSide) {
+            winch.unpackSail();
+        }
+        return super.onWrenched(state, context);
+    }
+
+    @Override
+    public Class<HalyardWinchBlockEntity> getBlockEntityClass() {
+        return HalyardWinchBlockEntity.class;
+    }
+
+    @Override
+    public BlockEntityType<? extends HalyardWinchBlockEntity> getBlockEntityType() {
+        return SailingRegistry.HALYARD_WINCH_BE.get();
+    }
+}

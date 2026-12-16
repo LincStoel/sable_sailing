@@ -1,0 +1,11 @@
+{
+  "values": [
+    "#minecraft:wool_carpets",
+    "#minecraft:banners",
+    "minecraft:chain",
+    {
+      "id": "create:metal_girder",
+      "required": false
+    }
+  ]
+}
