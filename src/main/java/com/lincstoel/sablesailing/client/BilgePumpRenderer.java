@@ -82,6 +82,12 @@ public class BilgePumpRenderer extends SmartBlockEntityRenderer<BilgePumpBlockEn
         }
     }
 
+    /** As the water can be at the other end of the ship. */
+    @Override
+    public int getViewDistance() {
+        return 256;
+    }
+
     /** The water can be in view when the pump itself isn't. */
     @Override
     public boolean shouldRenderOffScreen(BilgePumpBlockEntity pump) {

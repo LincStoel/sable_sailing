@@ -11,6 +11,7 @@ import dev.ryanhcode.sable.sublevel.ServerSubLevel;
 import dev.ryanhcode.sable.sublevel.plot.PlotChunkHolder;
 import it.unimi.dsi.fastutil.objects.Reference2ObjectOpenHashMap;
 import java.util.ArrayList;
+import java.util.BitSet;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
@@ -70,16 +71,19 @@ public final class ShipHull {
 
     private long surveyAt;
     @Nullable
-    private CompletableFuture<List<HullSurvey.Found>> survey;
+    private CompletableFuture<HullSurvey.Result> survey;
     /** The pockets that the running survey started from. */
     private List<AirPocket> surveyed = List.of();
+    /** Everywhere the sea could get to as of the last survey. Null before the first. */
+    @Nullable
+    private CellBox outside;
 
     private ShipHull(ServerSubLevel ship, BilgePumpBlockEntity lead) {
         this.ship = ship;
         this.lead = lead;
         level = ship.getLevel();
         watertight = new Watertight(level);
-        pockets = lead.rememberedPockets();
+        pockets = lead.rememberedPockets(ship);
         pockets.forEach(pocket -> regions.add(new DryRegion(pocket)));
         lastTick = level.getGameTime() - 1;
         surveyAt = lastTick;
@@ -127,10 +131,15 @@ public final class ShipHull {
         }
         if (Sable.HELPER.getContaining(level, pos) instanceof ServerSubLevel ship) {
             ShipHull hull = HULLS.get(ship);
-            if (hull != null && hull.watertight.closedAxes(before, pos) != hull.watertight.closedAxes(after, pos)) {
+            if (hull != null && (hull.watertight.closedAxes(before, pos) != hull.watertight.closedAxes(after, pos)
+                    || before.getFluidState().isEmpty() != after.getFluidState().isEmpty())) {
                 hull.surveyAt = Math.min(hull.surveyAt, level.getGameTime() + SURVEY_DELAY);
             }
         }
+    }
+
+    ServerSubLevel ship() {
+        return ship;
     }
 
     boolean isLead(BilgePumpBlockEntity pump) {
@@ -194,7 +203,15 @@ public final class ShipHull {
     /** Once a hull has filled up through a hole, what is left of it is whatever the next survey makes of it. */
     private void forget(List<AirPocket> lost, long now) {
         List<AirPocket> left = new ArrayList<>(pockets);
+        if (outside != null) {
+            // A copy, as a survey may be reading the old one.
+            outside = new CellBox(outside.minX, outside.minY, outside.minZ, outside.sizeX, outside.sizeY, outside.sizeZ,
+                    (BitSet) outside.cells.clone());
+        }
         for (AirPocket pocket : lost) {
+            if (outside != null) {
+                outside.add(pocket.space());
+            }
             int index = left.indexOf(pocket);
             left.remove(index);
             regions.remove(index).remove(level);
@@ -244,6 +261,7 @@ public final class ShipHull {
             regions = new ArrayList<>();
             pockets = new ArrayList<>();
             status = Status.TOO_LARGE;
+            outside = null;
             revision++;
             return;
         }
@@ -254,7 +272,8 @@ public final class ShipHull {
         }
         surveyed = pockets;
         List<CellBox> before = pockets.stream().map(AirPocket::space).toList();
-        survey = CompletableFuture.supplyAsync(() -> HullSurvey.survey(shape, before),
+        CellBox outsideBefore = outside;
+        survey = CompletableFuture.supplyAsync(() -> HullSurvey.survey(shape, before, outsideBefore),
                 Util.backgroundExecutor());
     }
 
@@ -275,12 +294,15 @@ public final class ShipHull {
                     for (int y = 0; y < 16; y++) {
                         BlockState state = section.getBlockState(x, y, z);
                         int axes = watertight.closedAxes(state, pos.set(west + x, bottom + y, north + z));
-                        if (axes == 0 || !box.contains(pos.getX(), pos.getY(), pos.getZ())) {
+                        boolean fluid = !state.getFluidState().isEmpty();
+                        if (axes == 0 && !fluid || !box.contains(pos.getX(), pos.getY(), pos.getZ())) {
                             continue;
                         }
                         int cell = box.index(pos.getX(), pos.getY(), pos.getZ());
                         shape.close(cell, axes);
-                        if (watertight.isSeeThrough(state, pos)) {
+                        if (fluid) {
+                            shape.fluid.set(cell);
+                        } else if (watertight.isSeeThrough(state, pos)) {
                             shape.seeThrough.set(cell);
                         }
                     }
@@ -292,7 +314,11 @@ public final class ShipHull {
     private void finishSurvey(long now) {
         List<HullSurvey.Found> found;
         try {
-            found = survey.join();
+            HullSurvey.Result result = survey.join();
+            found = result.pockets();
+            if (surveyed == pockets) {
+                outside = result.outside();
+            }
         } catch (CompletionException e) {
             SableSailing.LOGGER.error("Could not survey the hull of {}", ship, e);
             found = List.of();
@@ -336,15 +362,15 @@ public final class ShipHull {
         status = Status.READY;
     }
 
-    /** A pocket keeps its share of the water in the old ones it is made from. Any part of it that is new holds the sea. */
+    /** A pocket keeps its share of the water in the old ones it is made from, and whatever of the sea it has shut in. */
     private double waterIn(AirPocket pocket, HullSurvey.Found space, Pose3d pose) {
         double water = 0;
         for (int i = 0; i < pockets.size(); i++) {
-            water += pockets.get(i).water() * space.shared()[i] / pockets.get(i).size();
+            water += pockets.get(i).water() * space.shared()[i] / pockets.get(i).space().cells.cardinality();
         }
-        if (!space.added().isEmpty()) {
+        if (!space.fromSea().isEmpty()) {
             pocket.feelSea(level, pose);
-            water += pocket.countSubmerged(pose, space.added());
+            water += pocket.countSubmerged(pose, space.fromSea());
         }
         return water;
     }

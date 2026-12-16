@@ -43,7 +43,11 @@ class HullSurveyTest {
     }
 
     private static List<Found> survey(HullShape hull, List<Found> before) {
-        return HullSurvey.survey(hull, before.stream().map(Found::space).toList());
+        return survey(hull, before, null).pockets();
+    }
+
+    private static HullSurvey.Result survey(HullShape hull, List<Found> before, CellBox outside) {
+        return HullSurvey.survey(hull, before.stream().map(Found::space).toList(), outside);
     }
 
     /** Swaps a block for one that is only closed along some axes. */
@@ -68,7 +72,7 @@ class HullSurveyTest {
         assertEquals(1, found.size());
         assertEquals(3 * 3 * 4, size(found.getFirst()));
         assertEquals(3 * 4, openings(found.getFirst()));
-        assertEquals(3 * 3 * 4, found.getFirst().added().size());
+        assertEquals(3 * 3 * 4, found.getFirst().fromSea().size());
     }
 
     @Test
@@ -189,7 +193,7 @@ class HullSurveyTest {
         Found patched = survey(hull, holed).getFirst();
         assertFalse(patched.breached());
         assertEquals(27, patched.shared()[0]);
-        assertTrue(patched.added().isEmpty());
+        assertTrue(patched.fromSea().isEmpty());
     }
 
     @Test
@@ -217,6 +221,70 @@ class HullSurveyTest {
         List<Found> after = survey(hull, before);
         assertEquals(2, after.size());
         assertTrue(after.stream().allMatch(Found::breached));
+    }
+
+    /** Neither a door nor anything else that was inside the hull has any of the sea in it. */
+    @Test
+    void spaceOpenedUpInsideIsDry() {
+        CellBox hull = deckOver(tub(7, 4, 3), 7, 4, 3);
+        clear(hull, 4, 2, 2);
+        clear(hull, 4, 3, 2);
+        HullShape shut = new HullShape(hull);
+        shut.close(hull.index(4, 2, 2), HullShape.X);
+        shut.close(hull.index(4, 3, 2), HullShape.X);
+        HullSurvey.Result before = survey(shut, List.of(), null);
+        assertEquals(2, before.pockets().size());
+        Found after = survey(new HullShape(hull), before.pockets(), before.outside()).pockets().getFirst();
+        assertEquals(10, size(after));
+        assertTrue(after.fromSea().isEmpty());
+    }
+
+    @Test
+    void spaceShutInFromOutsideHoldsTheSea() {
+        CellBox hull = tub(5, 4, 5);
+        clear(hull, 3, 1, 3);
+        HullSurvey.Result holed = survey(new HullShape(hull), List.of(), null);
+        assertTrue(holed.pockets().isEmpty());
+        hull.set(3, 1, 3);
+        Found patched = survey(new HullShape(hull), List.of(), holed.outside()).pockets().getFirst();
+        assertEquals(27, patched.fromSea().size());
+    }
+
+    /** With a hole high up in its side, so that it stays breached but is dry for as long as that is above the sea. */
+    @Test
+    void blockBrokenInsideBreachedHullIsNoHole() {
+        CellBox hull = tub(6, 6, 5);
+        hull.set(3, 2, 3);
+        HullSurvey.Result sound = survey(new HullShape(hull), List.of(), null);
+        clear(hull, 1, 5, 3);
+        HullSurvey.Result holed = survey(new HullShape(hull), sound.pockets(), sound.outside());
+        assertTrue(holed.pockets().getFirst().breached());
+        clear(hull, 3, 2, 3);
+        Found after = survey(new HullShape(hull), holed.pockets(), holed.outside()).pockets().getFirst();
+        assertEquals(size(holed.pockets().getFirst()) + 1, size(after));
+        assertEquals(openings(holed.pockets().getFirst()), openings(after));
+        assertTrue(after.fromSea().isEmpty());
+    }
+
+    @Test
+    void poolIsNotAir() {
+        HullShape hull = new HullShape(tub(5, 4, 5));
+        hull.fluid.set(hull.solid.index(3, 2, 3));
+        Found found = survey(hull, List.of()).getFirst();
+        assertEquals(27, size(found));
+        assertEquals(1, found.fluid().cardinality());
+        assertEquals(26, new AirPocket(found).size());
+    }
+
+    @Test
+    void waterStandsAsDeepAsItShould() {
+        AirPocket pocket = new AirPocket(survey(tub(5, 4, 5), List.of()).getFirst());
+        // The pocket's box has an empty layer at the bottom, and then there are 9 blocks in each.
+        assertEquals(0, pocket.waterLevel(0));
+        assertEquals(1.5, pocket.waterLevel(4.5), 1e-6);
+        assertEquals(2, pocket.waterLevel(9), 1e-6);
+        assertEquals(3, pocket.waterLevel(18), 1e-6);
+        assertEquals(4, pocket.waterLevel(27), 1e-6);
     }
 
     @Test

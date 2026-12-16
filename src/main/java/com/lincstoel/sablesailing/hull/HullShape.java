@@ -16,6 +16,8 @@ final class HullShape {
     final CellBox solid;
     /** Those that aren't air, but which water beside them would show through or past. */
     final BitSet seeThrough = new BitSet();
+    /** Those that hold a fluid of the ship's own, such as in a pool. */
+    final BitSet fluid = new BitSet();
     private final BitSet closedX;
     private final BitSet closedY;
     private final BitSet closedZ;
@@ -47,8 +49,8 @@ final class HullShape {
         return (axis == X ? closedX : axis == Y ? closedY : closedZ).get(cell);
     }
 
-    /** Whether it is open along every axis. */
+    /** Whether there is nothing in it but air. */
     boolean isEmpty(int cell) {
-        return !closedX.get(cell) && !closedY.get(cell) && !closedZ.get(cell);
+        return !fluid.get(cell) && !closedX.get(cell) && !closedY.get(cell) && !closedZ.get(cell);
     }
 }

@@ -73,7 +73,8 @@ public final class ShownPocket {
             return 0;
         }
         float waterLevel = pocket.waterLevel(now);
-        int layer = (int) waterLevel;
+        // A layer that is exactly full has the surface on top of it, not at the bottom of the next one.
+        int layer = Mth.ceil(waterLevel) - 1;
         if (surface == null || layer != surfaceLayer || up() != surfaceUp) {
             surfaceLayer = layer;
             surfaceUp = up();

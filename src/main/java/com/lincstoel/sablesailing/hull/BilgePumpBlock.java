@@ -3,9 +3,11 @@ package com.lincstoel.sablesailing.hull;
 import com.lincstoel.sablesailing.SailingRegistry;
 import com.simibubi.create.content.kinetics.base.HorizontalAxisKineticBlock;
 import com.simibubi.create.foundation.block.IBE;
+import dev.ryanhcode.sable.api.block.BlockSubLevelAssemblyListener;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.CommonComponents;
 import net.minecraft.network.chat.ComponentUtils;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.BlockGetter;
@@ -19,7 +21,8 @@ import net.minecraft.world.phys.shapes.Shapes;
 import net.minecraft.world.phys.shapes.VoxelShape;
 
 /** Has the ship it is on hold air inside its hull, and while it is turned, pumps out any water that gets in. */
-public class BilgePumpBlock extends HorizontalAxisKineticBlock implements IBE<BilgePumpBlockEntity> {
+public class BilgePumpBlock extends HorizontalAxisKineticBlock implements IBE<BilgePumpBlockEntity>,
+        BlockSubLevelAssemblyListener {
     private static final VoxelShape SHAPE = Shapes.or(Block.box(0, 0, 0, 16, 3, 16), Block.box(2, 3, 2, 14, 13, 14),
             Block.box(5, 13, 5, 11, 16, 11));
 
@@ -44,6 +47,11 @@ public class BilgePumpBlock extends HorizontalAxisKineticBlock implements IBE<Bi
                     ComponentUtils.formatList(pump.report(), CommonComponents.SPACE), true));
         }
         return InteractionResult.sidedSuccess(level.isClientSide);
+    }
+
+    @Override
+    public void afterMove(ServerLevel from, ServerLevel to, BlockState state, BlockPos oldPos, BlockPos newPos) {
+        withBlockEntityDo(to, newPos, BilgePumpBlockEntity::onMovedWithBlocks);
     }
 
     @Override

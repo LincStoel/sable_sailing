@@ -10,11 +10,13 @@ import dev.ryanhcode.sable.api.physics.handle.RigidBodyHandle;
 import dev.ryanhcode.sable.sublevel.ServerSubLevel;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
+import net.minecraft.nbt.NbtUtils;
 import net.minecraft.nbt.Tag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.util.Mth;
@@ -30,6 +32,10 @@ public class BilgePumpBlockEntity extends KineticBlockEntity implements BlockEnt
     private boolean wasLead;
     /** The pockets as they were saved, until the hull wants them back. */
     private ListTag remembered = new ListTag();
+    /** Which ship they were saved on, and where on it the pump was. */
+    @Nullable
+    private UUID rememberedShip;
+    private BlockPos rememberedPlace = BlockPos.ZERO;
 
     private ShipHull.Status status = ShipHull.Status.NOT_ON_SHIP;
     /** In blocks, over the whole ship. */
@@ -87,15 +93,34 @@ public class BilgePumpBlockEntity extends KineticBlockEntity implements BlockEnt
         return Math.abs(getSpeed()) / 256 * SailingConfig.PUMP_RATE.get() / 20;
     }
 
-    /** The ship's pockets as of when it was last saved. */
-    List<AirPocket> rememberedPockets() {
-        return readPockets(remembered);
+    /** The ship's pockets as of when it was last saved, unless the pump has come from some other ship since. */
+    List<AirPocket> rememberedPockets(ServerSubLevel ship) {
+        if (!ship.getUniqueId().equals(rememberedShip)) {
+            return List.of();
+        }
+        // The pump may have been moved about the ship, such as by a piston. The pockets stay where they were.
+        return readPockets(remembered, worldPosition.offset(rememberedPlace.subtract(placeOn(ship))));
     }
 
-    private List<AirPocket> readPockets(ListTag list) {
+    /** Where the pump is on a ship, which stays the same wherever Sable keeps the ship's blocks. */
+    private BlockPos placeOn(ServerSubLevel ship) {
+        return worldPosition.subtract(ship.getPlot().getChunkMin().getWorldPosition());
+    }
+
+    /** Sable has moved the pump along with the blocks around it, to the world or to a ship that has split off. */
+    void onMovedWithBlocks() {
+        if (Sable.HELPER.getContaining(this) instanceof ServerSubLevel ship) {
+            rememberedShip = ship.getUniqueId();
+            rememberedPlace = placeOn(ship);
+        } else {
+            remembered = new ListTag();
+        }
+    }
+
+    private static List<AirPocket> readPockets(ListTag list, BlockPos origin) {
         List<AirPocket> pockets = new ArrayList<>();
         for (Tag tag : list) {
-            AirPocket pocket = AirPocket.read((CompoundTag) tag, worldPosition);
+            AirPocket pocket = AirPocket.read((CompoundTag) tag, origin);
             if (pocket != null) {
                 pockets.add(pocket);
             }
@@ -198,6 +223,11 @@ public class BilgePumpBlockEntity extends KineticBlockEntity implements BlockEnt
             }
         }
         tag.put("Pockets", pockets);
+        UUID ship = hull == null ? rememberedShip : hull.ship().getUniqueId();
+        if (!clientPacket && ship != null) {
+            tag.putUUID("Ship", ship);
+            tag.put("Place", NbtUtils.writeBlockPos(hull == null ? rememberedPlace : placeOn(hull.ship())));
+        }
     }
 
     @Override
@@ -209,9 +239,11 @@ public class BilgePumpBlockEntity extends KineticBlockEntity implements BlockEnt
                     : ShipHull.Status.NOT_ON_SHIP;
             air = tag.getInt("Air");
             water = tag.getInt("Water");
-            show(readPockets(pockets));
+            show(readPockets(pockets, worldPosition));
         } else {
             remembered = pockets;
+            rememberedShip = tag.hasUUID("Ship") ? tag.getUUID("Ship") : null;
+            rememberedPlace = NbtUtils.readBlockPos(tag, "Place").orElse(BlockPos.ZERO);
         }
     }
 }

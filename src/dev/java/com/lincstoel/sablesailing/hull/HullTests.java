@@ -14,9 +14,11 @@ import com.simibubi.create.AllBlocks;
 import com.simibubi.create.content.kinetics.fan.AirCurrent;
 import com.simibubi.create.content.kinetics.motor.CreativeMotorBlock;
 import dev.ryanhcode.sable.api.physics.handle.RigidBodyHandle;
+import dev.ryanhcode.sable.sublevel.ServerSubLevel;
 import dev.ryanhcode.sable.sublevel.water_occlusion.WaterOcclusionContainer;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.Direction.Axis;
@@ -336,7 +338,59 @@ public final class HullTests {
         require(helper, closed == axes, state + " is closed along " + closed + ", not " + axes);
     }
 
-    /** What the pump saves is enough to carry on from, even if the ship's blocks are somewhere else by then. */
+    /** A wide ship has far more openings along its rim than are looked at in a tick. */
+    @GameTest(template = ARENA, batch = "hull_wide", timeoutTicks = 600)
+    public static void holeInWideHullFloods(GameTestHelper helper) {
+        fillPool(helper);
+        BlockPos low = new BlockPos(8, 10, 10);
+        BlockPos high = new BlockPos(31, 14, 29);
+        fill(helper, low, high, STONE);
+        fill(helper, low.offset(1, 1, 1), high.offset(-1, 0, -1), Blocks.AIR.defaultBlockState());
+        helper.setBlock(PUMP, SailingRegistry.BILGE_PUMP.get().defaultBlockState());
+        superGlue(helper, low, high);
+        Ship[] ship = new Ship[1];
+        helper.startSequence().thenExecuteAfter(2, () -> ship[0] = launch(helper, low)).thenExecuteAfter(100, () -> {
+            require(helper, water(helper, ship[0]) == 0, "It shouldn't have taken on water yet");
+            set(helper, ship[0], new BlockPos(20, 10, 19), Blocks.AIR.defaultBlockState());
+        }).thenExecuteAfter(200, () -> {
+            int water = water(helper, ship[0]);
+            require(helper, water > 10, "Should be flooding, but has only taken on " + water);
+        }).thenSucceed();
+    }
+
+    @GameTest(template = ARENA, batch = "hull_cargo", timeoutTicks = 600)
+    public static void clearingCargoBringsNoWater(GameTestHelper helper) {
+        buildHull(helper, true);
+        fill(helper, HOLD, HOLD.offset(2, 1, 1), STONE);
+        superGlue(helper, LOW, HIGH);
+        Ship[] ship = new Ship[1];
+        helper.startSequence().thenExecuteAfter(2, () -> ship[0] = launchHull(helper)).thenExecuteAfter(100, () ->
+                BlockPos.betweenClosed(HOLD, HOLD.offset(2, 1, 1)).forEach(pos ->
+                        set(helper, ship[0], pos, Blocks.AIR.defaultBlockState()))
+        ).thenExecuteAfter(60, () -> {
+            require(helper, air(helper, ship[0]) == AIR, "Wrong amount of air: " + air(helper, ship[0]));
+            require(helper, water(helper, ship[0]) == 0, "Took on " + water(helper, ship[0]) + " for no reason");
+        }).thenSucceed();
+    }
+
+    @GameTest(template = ARENA, batch = "hull_pool", timeoutTicks = 600)
+    public static void poolStaysWet(GameTestHelper helper) {
+        buildHull(helper, true);
+        fill(helper, HOLD.offset(-1, 0, -1), HOLD.offset(1, 0, 1), STONE);
+        helper.setBlock(HOLD, Blocks.WATER);
+        Ship[] ship = new Ship[1];
+        helper.startSequence().thenExecuteAfter(2, () -> {
+            ship[0] = launchHull(helper);
+            // Not everything brings water along when it makes a ship.
+            set(helper, ship[0], HOLD, Blocks.WATER.defaultBlockState());
+        }).thenExecuteAfter(100, () -> {
+            require(helper, air(helper, ship[0]) == AIR - 9, "Wrong amount of air: " + air(helper, ship[0]));
+            require(helper, !isDry(helper, ship[0], HOLD), "The pool isn't wet");
+            require(helper, isDry(helper, ship[0], HOLD.offset(3, 0, 0)), "The hold isn't dry");
+        }).thenSucceed();
+    }
+
+    /** What the pump saves is enough to carry on from, even if the pump or the ship's blocks have been moved by then. */
     @GameTest(template = ARENA, batch = "hull_saved", timeoutTicks = 600)
     public static void savedHullKeepsItsWater(GameTestHelper helper) {
         buildHull(helper, true);
@@ -346,14 +400,30 @@ public final class HullTests {
                 .thenExecuteAfter(200, () -> {
                     BilgePumpBlockEntity pump = pump(helper, ship[0]);
                     CompoundTag saved = pump.saveWithoutMetadata(helper.getLevel().registryAccess());
-                    BlockPos elsewhere = pump.getBlockPos().offset(1000, 10, -500);
-                    BilgePumpBlockEntity copy = new BilgePumpBlockEntity(elsewhere, pump.getBlockState());
-                    copy.loadWithComponents(saved, helper.getLevel().registryAccess());
-                    AirPocket pocket = copy.rememberedPockets().getFirst();
+                    ServerSubLevel on = ship[0].level();
+                    // As if a piston had pushed it along the ship.
+                    BilgePumpBlockEntity moved = copy(helper, pump, pump.getBlockPos().offset(3, 1, 2), saved);
+                    AirPocket pocket = moved.rememberedPockets(on).getFirst();
+                    BlockPos hold = ship[0].at(helper, HOLD);
                     require(helper, pocket.size() == AIR, "Saved pocket is " + pocket.size());
                     require(helper, Math.abs(pocket.water() - water(helper, ship[0])) < 3, "Saved water is " + pocket.water());
-                    BlockPos hold = elsewhere.offset(HOLD.subtract(PUMP));
-                    require(helper, pocket.space().get(hold.getX(), hold.getY(), hold.getZ()), "Saved in the wrong place");
+                    require(helper, pocket.space().get(hold.getX(), hold.getY(), hold.getZ()), "The hold isn't in it");
+                    // As if it had come from some other ship.
+                    saved.putUUID("Ship", UUID.randomUUID());
+                    require(helper, copy(helper, pump, pump.getBlockPos(), saved).rememberedPockets(on).isEmpty(),
+                            "It shouldn't remember another ship's pockets");
+                    // As Sable does when the ship is loaded somewhere else.
+                    BlockPos shift = new BlockPos(1000, 10, -500);
+                    AirPocket loaded = AirPocket.read(pocket.write(BlockPos.ZERO), shift);
+                    require(helper, loaded.space().minX == pocket.space().minX + 1000 && loaded.size() == AIR,
+                            "Not moved along with the ship");
                 }).thenSucceed();
+    }
+
+    private static BilgePumpBlockEntity copy(GameTestHelper helper, BilgePumpBlockEntity pump, BlockPos pos,
+            CompoundTag saved) {
+        BilgePumpBlockEntity copy = new BilgePumpBlockEntity(pos, pump.getBlockState());
+        copy.loadWithComponents(saved, helper.getLevel().registryAccess());
+        return copy;
     }
 }

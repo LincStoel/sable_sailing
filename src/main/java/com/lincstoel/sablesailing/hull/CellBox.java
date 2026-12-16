@@ -61,6 +61,18 @@ final class CellBox {
         cells.set(index(x, y, z));
     }
 
+    /** Sets all the blocks of another box that are within this one. */
+    void add(CellBox other) {
+        for (int cell = other.cells.nextSetBit(0); cell >= 0; cell = other.cells.nextSetBit(cell + 1)) {
+            int x = other.x(cell);
+            int y = other.y(cell);
+            int z = other.z(cell);
+            if (contains(x, y, z)) {
+                set(x, y, z);
+            }
+        }
+    }
+
     @Override
     public boolean equals(Object other) {
         return other instanceof CellBox box && minX == box.minX && minY == box.minY && minZ == box.minZ
