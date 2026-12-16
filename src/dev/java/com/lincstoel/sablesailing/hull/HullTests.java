@@ -15,9 +15,12 @@ import com.simibubi.create.AllBlocks;
 import com.simibubi.create.content.kinetics.fan.AirCurrent;
 import com.simibubi.create.content.kinetics.motor.CreativeMotorBlock;
 import dev.ryanhcode.sable.api.physics.handle.RigidBodyHandle;
+import dev.ryanhcode.sable.companion.math.Pose3d;
 import dev.ryanhcode.sable.sublevel.ServerSubLevel;
 import dev.ryanhcode.sable.sublevel.water_occlusion.WaterOcclusionContainer;
+import it.unimi.dsi.fastutil.ints.IntArrayList;
 import java.util.ArrayList;
+import java.util.BitSet;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
@@ -31,7 +34,11 @@ import net.minecraft.gametest.framework.AfterBatch;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.Tag;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.DoorBlock;
@@ -39,6 +46,7 @@ import net.minecraft.world.level.block.FallingBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
+import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
@@ -349,6 +357,45 @@ public final class HullTests {
                 }).thenSucceed();
     }
 
+    /** Two holds, one with more holes than the pump can keep up with and one that has been patched. */
+    @GameTest(template = ARENA, batch = "hull_instant_holds", timeoutTicks = 600)
+    public static void instantPumpSeesToTheHoldItCanDry(GameTestHelper helper) {
+        SailingConfig.FLOODING.set(SailingConfig.Flooding.INSTANT);
+        buildHull(helper, true);
+        fill(helper, LOW.offset(5, 1, 1), LOW.offset(5, 4, 7), STONE);
+        // It sinks with both holds full, and the sea mustn't come in over the rim of the patched one.
+        buildDeck(helper);
+        BlockPos patch = LOW.offset(3, 0, 4);
+        BlockPos hole = LOW.offset(7, 0, 4);
+        helper.setBlock(MOTOR, AllBlocks.CREATIVE_MOTOR.getDefaultState()
+                .setValue(CreativeMotorBlock.FACING, Direction.EAST));
+        drive(helper.getLevel(), helper.absolutePos(MOTOR), 0);
+        Ship[] ship = new Ship[1];
+        helper.startSequence().thenExecuteAfter(2, () -> ship[0] = launchHull(helper))
+                .thenExecuteAfter(60, () -> {
+                    set(helper, ship[0], patch, Blocks.AIR.defaultBlockState());
+                    set(helper, ship[0], hole, Blocks.AIR.defaultBlockState());
+                    set(helper, ship[0], hole.south(), Blocks.AIR.defaultBlockState());
+                })
+                .thenExecuteAfter(40, () -> {
+                    require(helper, !isDry(helper, ship[0], patch.above()), "The first hold should be flooded");
+                    require(helper, !isDry(helper, ship[0], hole.above()), "The second hold should be flooded");
+                    set(helper, ship[0], patch, STONE);
+                    // One block a second, against four.
+                    drive(helper.getLevel(), ship[0].at(helper, MOTOR), 8);
+                })
+                .thenExecuteAfter(40, () -> {
+                    log("Two holds", helper, ship[0]);
+                    require(helper, isDry(helper, ship[0], patch.above()), "The patched hold should have been dried out");
+                    require(helper, !isDry(helper, ship[0], hole.above()), "The other hold is still holed");
+                }).thenSucceed();
+    }
+
+    @AfterBatch(batch = "hull_instant_holds")
+    public static void afterInstantHolds(ServerLevel level) {
+        SailingConfig.FLOODING.set(SailingConfig.Flooding.GRADUAL);
+    }
+
     @AfterBatch(batch = "hull_instant")
     public static void afterInstant(ServerLevel level) {
         SailingConfig.FLOODING.set(SailingConfig.Flooding.GRADUAL);
@@ -362,6 +409,108 @@ public final class HullTests {
     @AfterBatch(batch = "hull_unfloodable")
     public static void afterUnfloodable(ServerLevel level) {
         SailingConfig.FLOODING.set(SailingConfig.Flooding.GRADUAL);
+    }
+
+    /** Touching the sea isn't being full of it. */
+    @GameTest(template = ARENA, batch = "hull_touching")
+    public static void holedHullTouchingTheSeaIsNotFlooded(GameTestHelper helper) {
+        fillPool(helper);
+        CellBox space = new CellBox(0, 0, 0, 5, 5, 5);
+        for (int i = 0; i < 27; i++) {
+            space.set(1 + i % 3, 1 + i / 3 % 3, 1 + i / 9);
+        }
+        AirPocket pocket = new AirPocket(new HullSurvey.Found(space, new BitSet(), new BitSet(), new int[]{3, 2, 3}, true,
+                new int[0], new IntArrayList()));
+        Vec3 surface = Vec3.atLowerCornerOf(helper.absolutePos(new BlockPos(15, 8, 15))).add(0, 8 / 9.0, 0);
+        Pose3d pose = new Pose3d();
+        for (double depth : new double[]{0.02, 0.5, 3}) {
+            // The air starts a block above the corner of its box.
+            pose.position().set(surface.x, surface.y - 1 - depth, surface.z);
+            pocket.feelSea(helper.getLevel(), pose);
+            require(helper, Math.abs(pocket.submerged() - 9 * depth) < 0.1, "Wrong depth: " + pocket.submerged());
+            require(helper, !pocket.isFlooded(), "It is dry at a depth of " + depth);
+        }
+        pocket.setWater(27);
+        require(helper, pocket.isFlooded(), "It is full");
+        helper.succeed();
+    }
+
+    /** A waterfall isn't the sea, however high it comes from. */
+    @GameTest(template = ARENA, batch = "hull_waterfall", timeoutTicks = 400)
+    public static void waterfallDoesNotLiftHull(GameTestHelper helper) {
+        buildHull(helper, true);
+        fill(helper, new BlockPos(1, 1, 1), new BlockPos(38, 9, 38), Blocks.AIR.defaultBlockState());
+        Ship[] ship = new Ship[1];
+        helper.startSequence().thenExecuteAfter(2, () -> ship[0] = launchHull(helper)).thenExecuteAfter(100, () -> {
+            for (int x = LOW.getX() + 1; x < HIGH.getX(); x += 2) {
+                for (int z = LOW.getZ() + 1; z < HIGH.getZ(); z += 2) {
+                    helper.setBlock(new BlockPos(x, 9, z), Blocks.WATER.defaultBlockState());
+                }
+            }
+            // It takes a while to come down.
+        }).thenExecuteAfter(80, () -> {
+            CompoundTag saved = pump(helper, ship[0]).saveWithoutMetadata(helper.getLevel().registryAccess());
+            AirPocket pocket = copy(helper, pump(helper, ship[0]), pump(helper, ship[0]).getBlockPos(), saved)
+                    .rememberedPockets(ship[0].level()).getFirst();
+            pocket.feelSea(helper.getLevel(), ship[0].level().logicalPose());
+            log("Under waterfalls", helper, ship[0]);
+            require(helper, pocket.size() == AIR, "Wrong amount of air: " + pocket.size());
+            // Some of it spreads out over the ground as an ordinary shallow flow.
+            require(helper, pocket.submerged() < AIR / 10.0, "It takes the waterfalls for a sea: " + pocket.submerged());
+        }).thenSucceed();
+    }
+
+    /** Only the first of these changes what keeps water out, but the sea would show in the window. */
+    @GameTest(template = ARENA, batch = "hull_glazed", timeoutTicks = 400)
+    public static void wallSwappedForGlassIsDryInside(GameTestHelper helper) {
+        buildHull(helper, true);
+        BlockPos window = LOW.offset(5, 1, 0);
+        Ship[] ship = new Ship[1];
+        helper.startSequence().thenExecuteAfter(2, () -> ship[0] = launchHull(helper)).thenExecuteAfter(100, () -> {
+            require(helper, !isDry(helper, ship[0], window), "Nobody can see into a wall");
+            set(helper, ship[0], window, Blocks.GLASS.defaultBlockState());
+        }).thenExecuteAfter(20, () -> require(helper, isDry(helper, ship[0], window), "The sea shows in the window"))
+                .thenSucceed();
+    }
+
+    /** Players are told the shape of the hull when it changes, and after that only how much water there is. */
+    @GameTest(template = ARENA, batch = "hull_told", timeoutTicks = 600)
+    public static void risingWaterDoesNotResendTheHull(GameTestHelper helper) {
+        buildHull(helper, true);
+        Ship[] ship = new Ship[1];
+        helper.startSequence().thenExecuteAfter(2, () -> ship[0] = launchHull(helper)).thenExecuteAfter(100, () -> {
+            require(helper, update(helper, ship[0]).contains("Space"), "Nobody has been told the shape yet");
+            require(helper, update(helper, ship[0]).contains("Space"), "Others may ask in the same tick");
+        }).thenExecuteAfter(2, () -> {
+            require(helper, !update(helper, ship[0]).contains("Space"), "The shape hasn't changed");
+            set(helper, ship[0], KEEL, Blocks.AIR.defaultBlockState());
+        }).thenExecuteAfter(20, () -> require(helper, update(helper, ship[0]).contains("Space"), "There is a hole in it now"))
+                .thenExecuteAfter(60, () -> {
+                    CompoundTag update = pump(helper, ship[0]).getUpdatePacket().getTag();
+                    require(helper, !update.toString().contains("Space"), "The shape hasn't changed since");
+                    double water = update.getList("Waters", Tag.TAG_COMPOUND).getCompound(0).getDouble("Water");
+                    require(helper, water > 2, "It should tell of the water, but says " + water);
+                    require(helper, shown(helper, ship[0]).toString().contains("Space"), "Newcomers need the shape");
+                }).thenSucceed();
+    }
+
+    private static String update(GameTestHelper helper, Ship ship) {
+        return pump(helper, ship).getUpdatePacket().getTag().toString();
+    }
+
+    @GameTest(template = ARENA, batch = "hull_clicked")
+    public static void clickingWithAnItemUsesTheItem(GameTestHelper helper) {
+        BlockPos pos = new BlockPos(5, 2, 5);
+        helper.setBlock(pos, SailingRegistry.BILGE_PUMP.get().defaultBlockState());
+        Player player = helper.makeMockPlayer(GameType.SURVIVAL);
+        BlockPos at = helper.absolutePos(pos);
+        BlockHitResult hit = new BlockHitResult(at.getCenter(), Direction.UP, at, false);
+        require(helper, helper.getBlockState(pos).useWithoutItem(helper.getLevel(), player, hit).consumesAction(),
+                "An empty hand should ask how the hull is");
+        player.setItemInHand(InteractionHand.MAIN_HAND, AllBlocks.SHAFT.asStack());
+        require(helper, !helper.getBlockState(pos).useWithoutItem(helper.getLevel(), player, hit).consumesAction(),
+                "The shaft should get its turn");
+        helper.succeed();
     }
 
     /** Doors change without telling their neighbours, and an open one in the side of a ship is a hole. */

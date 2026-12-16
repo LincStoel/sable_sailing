@@ -55,8 +55,9 @@ public final class SailingConfig {
                 .defineInRange("floodRate", 2.0, 0.0, 1000.0);
         PUMP_RATE = builder.comment("How many blocks of water a Bilge Pump draws each second at 256 RPM.")
                 .defineInRange("pumpRate", 32.0, 0.0, 10000.0);
+        // Any larger, and telling players the shape of a hull could take more than fits in a packet.
         MAX_SHIP_SIZE = builder.comment("The largest ship that can hold air, in blocks of the box around it, masts and all.")
-                .defineInRange("maxShipSize", 4_000_000, 1000, 100_000_000);
+                .defineInRange("maxShipSize", 4_000_000, 1000, 16_000_000);
         builder.pop();
         SPEC = builder.build();
 

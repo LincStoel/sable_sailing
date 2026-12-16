@@ -57,6 +57,11 @@ public final class ShownPocket {
         return pocket;
     }
 
+    /** Keeps the sea out from now on, instead of from the next tick. */
+    void place(Level level) {
+        region.update(level, water);
+    }
+
     void tick(Level level) {
         previousWater = water;
         boolean instant = SailingConfig.FLOODING.get() != SailingConfig.Flooding.GRADUAL;

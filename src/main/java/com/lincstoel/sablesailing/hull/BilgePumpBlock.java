@@ -35,11 +35,11 @@ public class BilgePumpBlock extends HorizontalAxisKineticBlock implements IBE<Bi
         return SHAPE;
     }
 
-    /** Says how the ship's hull is doing, for players without goggles. */
+    /** Says how the ship's hull is doing, for players without goggles. The game also asks this about items it has no use for. */
     @Override
     protected InteractionResult useWithoutItem(BlockState state, Level level, BlockPos pos, Player player,
             BlockHitResult hit) {
-        if (player.isShiftKeyDown()) {
+        if (player.isShiftKeyDown() || !player.getMainHandItem().isEmpty()) {
             return InteractionResult.PASS;
         }
         if (!level.isClientSide) {

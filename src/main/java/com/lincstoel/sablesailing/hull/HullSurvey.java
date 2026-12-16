@@ -13,7 +13,8 @@ import org.jetbrains.annotations.Nullable;
  *
  * <p>A hole below the rim of a hull means that {@link HullScan} no longer finds a dry space there, but the air doesn't
  * vanish the moment the hole is made. So a pocket that has lost any of its space to the outside is kept as it was, with
- * the hole as a new opening, until it has flooded or been patched.
+ * the hole as a new opening, until it has flooded or been patched. Only the parts of it that the hull is no longer around
+ * go at once, such as those above sides that have been taken down.
  */
 final class HullSurvey {
     /**
@@ -21,6 +22,8 @@ final class HullSurvey {
      * the room left over in a floor of slabs.
      */
     private static final int SMALLEST = 2;
+    /** How many sides of an old pocket's block, out of its four sides and the bottom, there must still be some hull on. */
+    private static final int ENOUGH_WALLS = 3;
     private static final int[][] SIDES = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
     private static final int[] SIDE_AXES = {HullShape.X, HullShape.X, HullShape.Y, HullShape.Y, HullShape.Z, HullShape.Z};
 
@@ -50,6 +53,8 @@ final class HullSurvey {
     private final List<CellBox> before;
     @Nullable
     private final CellBox outsideBefore;
+    /** On how many sides of each block there is some hull, if that has been needed. */
+    private byte @Nullable [] walls;
 
     private HullSurvey(HullShape hull, List<CellBox> before, @Nullable CellBox outsideBefore) {
         this.hull = hull;
@@ -94,6 +99,48 @@ final class HullSurvey {
         return outsideBefore == null || !outsideBefore.contains(x, y, z) || outsideBefore.get(x, y, z);
     }
 
+    /** Whether there is still hull around a block that the sea can now get to, rather than only where a hull once was. */
+    private boolean isInHull(int cell) {
+        if (walls == null) {
+            walls = new byte[solid.volume()];
+            int alongX = solid.sizeY * solid.sizeZ;
+            int alongZ = solid.sizeY;
+            for (int x = 0; x < solid.sizeX; x++) {
+                for (int z = 0; z < solid.sizeZ; z++) {
+                    countWalls(x * alongX + z * alongZ, 1, solid.sizeY, HullShape.Y);
+                }
+            }
+            for (int y = 0; y < solid.sizeY; y++) {
+                for (int z = 0; z < solid.sizeZ; z++) {
+                    int start = z * alongZ + y;
+                    countWalls(start, alongX, solid.sizeX, HullShape.X);
+                    countWalls(start + (solid.sizeX - 1) * alongX, -alongX, solid.sizeX, HullShape.X);
+                }
+                for (int x = 0; x < solid.sizeX; x++) {
+                    int start = x * alongX + y;
+                    countWalls(start, alongZ, solid.sizeZ, HullShape.Z);
+                    countWalls(start + (solid.sizeZ - 1) * alongZ, -alongZ, solid.sizeZ, HullShape.Z);
+                }
+            }
+        }
+        return walls[cell] >= ENOUGH_WALLS;
+    }
+
+    /** Counts one for every block in a row that has some hull before it. */
+    private void countWalls(int start, int step, int length, int axis) {
+        boolean behind = false;
+        boolean closed = hull.isClosed(start, axis);
+        for (int i = 1; i < length; i++) {
+            int cell = start + i * step;
+            boolean next = hull.isClosed(cell, axis);
+            behind |= closed || next;
+            closed = next;
+            if (behind) {
+                walls[cell]++;
+            }
+        }
+    }
+
     private boolean isTooSmall(CellBox space) {
         int empty = 0;
         for (int cell = space.cells.nextSetBit(0); cell >= 0; cell = space.cells.nextSetBit(cell + 1)) {
@@ -126,14 +173,15 @@ final class HullSurvey {
                     int x = old.x(cell);
                     int y = old.y(cell);
                     int z = old.z(cell);
-                    if (!solid.contains(x, y, z)) {
-                        // So much of the ship is gone that this is now beyond the end of it.
-                        open = true;
-                    } else if (!solid.get(x, y, z)) {
-                        left.cells.set(cell);
+                    // There may be so little of the ship left that this is now beyond the end of it.
+                    if (solid.contains(x, y, z) && !solid.get(x, y, z)) {
                         int here = solid.index(x, y, z);
-                        air |= !hull.fluid.get(here);
                         int number = freshAt[here];
+                        if (number == 0 && !isInHull(here)) {
+                            continue;
+                        }
+                        left.cells.set(cell);
+                        air |= !hull.fluid.get(here);
                         numbers.add(number);
                         open |= taken[number];
                     }

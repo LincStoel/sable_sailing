@@ -13,12 +13,14 @@ import java.util.List;
 import java.util.UUID;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.NbtUtils;
 import net.minecraft.nbt.Tag;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.protocol.game.ClientboundBlockEntityDataPacket;
 import net.minecraft.util.Mth;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
@@ -29,6 +31,13 @@ public class BilgePumpBlockEntity extends KineticBlockEntity implements BlockEnt
     @Nullable
     private ShipHull hull;
     private int sentRevision = -1;
+    private int sentShape = -1;
+    /** Whether players have yet to be told the shape of the pockets, and not just how much water is in them. */
+    private boolean shapeUnsent = true;
+    /** When they last were, or negative if that has been dealt with. Anything else sent in the same tick repeats it. */
+    private long shapeSentAt = -1;
+    /** Set while writing down only the water. */
+    private boolean waterOnly;
     private boolean wasLead;
     /** The pockets as they were saved, until the hull wants them back. */
     private ListTag remembered = new ListTag();
@@ -44,6 +53,8 @@ public class BilgePumpBlockEntity extends KineticBlockEntity implements BlockEnt
 
     /** The pockets as players see them. Only the ship's leading pump has any. */
     private List<ShownPocket> shown = new ArrayList<>();
+    /** Which shape those are, as numbered by the server. */
+    private int shownShape = -1;
 
     public BilgePumpBlockEntity(BlockPos pos, BlockState state) {
         super(SailingRegistry.BILGE_PUMP_BE.get(), pos, state);
@@ -56,6 +67,15 @@ public class BilgePumpBlockEntity extends KineticBlockEntity implements BlockEnt
     public void sable$tick(ServerSubLevel ship) {
         hull = ShipHull.tick(ship, this);
         boolean lead = hull.isLead(this);
+        if (shapeSentAt >= 0 && level.getGameTime() > shapeSentAt) {
+            shapeUnsent = false;
+            shapeSentAt = -1;
+        }
+        if (hull.shape() != sentShape || lead != wasLead) {
+            sentShape = hull.shape();
+            shapeUnsent = true;
+            shapeSentAt = -1;
+        }
         if (hull.revision() != sentRevision || hull.status() != status || lead != wasLead) {
             sentRevision = hull.revision();
             status = hull.status();
@@ -84,6 +104,23 @@ public class BilgePumpBlockEntity extends KineticBlockEntity implements BlockEnt
                 status = ShipHull.Status.NOT_ON_SHIP;
                 sentRevision = -1;
                 notifyUpdate();
+            }
+        }
+    }
+
+    /**
+     * The shape of a big hull takes a while to send and to read, and water moving about in it has players told about it
+     * again and again. So this leaves the shape out if they have it. Those who have just come near get {@link #getUpdateTag}.
+     */
+    @Override
+    public ClientboundBlockEntityDataPacket getUpdatePacket() {
+        waterOnly = hull != null && !shapeUnsent;
+        try {
+            return super.getUpdatePacket();
+        } finally {
+            waterOnly = false;
+            if (hull != null && shapeUnsent) {
+                shapeSentAt = level.getGameTime();
             }
         }
     }
@@ -140,7 +177,12 @@ public class BilgePumpBlockEntity extends KineticBlockEntity implements BlockEnt
         for (AirPocket pocket : pockets) {
             ShownPocket same = before.stream().filter(old -> old.pocket().isSameSpace(pocket)).findFirst().orElse(null);
             if (same == null) {
-                shown.add(new ShownPocket(pocket));
+                same = new ShownPocket(pocket);
+                if (level != null) {
+                    // Before the old ones go, or the sea would show for a moment.
+                    same.place(level);
+                }
+                shown.add(same);
             } else {
                 before.remove(same);
                 same.pocket().update(pocket);
@@ -149,6 +191,13 @@ public class BilgePumpBlockEntity extends KineticBlockEntity implements BlockEnt
         }
         before.forEach(old -> old.remove(level));
         invalidateRenderBoundingBox();
+    }
+
+    private void showWater(ListTag waters) {
+        for (int i = 0; i < Math.min(waters.size(), shown.size()); i++) {
+            CompoundTag water = waters.getCompound(i);
+            shown.get(i).pocket().update(water.getDouble("Water"), Direction.from3DDataValue(water.getByte("Up")));
+        }
     }
 
     @Override
@@ -210,6 +259,15 @@ public class BilgePumpBlockEntity extends KineticBlockEntity implements BlockEnt
             tag.putString("Status", status.name());
             tag.putInt("Air", air);
             tag.putInt("Water", water);
+            tag.putInt("Shape", hull == null ? -1 : hull.shape());
+            if (waterOnly) {
+                ListTag waters = new ListTag();
+                if (hull.isLead(this)) {
+                    hull.pockets().forEach(pocket -> waters.add(pocket.writeWater(new CompoundTag())));
+                }
+                tag.put("Waters", waters);
+                return;
+            }
         }
         ListTag pockets = new ListTag();
         if (hull == null) {
@@ -239,7 +297,12 @@ public class BilgePumpBlockEntity extends KineticBlockEntity implements BlockEnt
                     : ShipHull.Status.NOT_ON_SHIP;
             air = tag.getInt("Air");
             water = tag.getInt("Water");
-            show(readPockets(pockets, worldPosition));
+            if (!tag.contains("Waters")) {
+                shownShape = tag.getInt("Shape");
+                show(readPockets(pockets, worldPosition));
+            } else if (tag.getInt("Shape") == shownShape) {
+                showWater(tag.getList("Waters", Tag.TAG_COMPOUND));
+            }
         } else {
             remembered = pockets;
             rememberedShip = tag.hasUUID("Ship") ? tag.getUUID("Ship") : null;

@@ -4,11 +4,13 @@ import dev.ryanhcode.sable.companion.math.Pose3d;
 import dev.ryanhcode.sable.companion.math.Pose3dc;
 import it.unimi.dsi.fastutil.ints.IntList;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.core.SectionPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.tags.FluidTags;
 import net.minecraft.util.Mth;
 import net.minecraft.world.level.chunk.LevelChunk;
+import net.minecraft.world.level.material.FlowingFluid;
 import net.minecraft.world.level.material.FluidState;
 import org.jetbrains.annotations.Nullable;
 import org.joml.Vector3d;
@@ -47,14 +49,32 @@ final class Sea {
         return chunk;
     }
 
-    /** The surface of the highest water between two heights, or negative infinity if there is none. */
+    /** Whether the water here is falling through the air, or is about to, rather than part of a sea. */
+    private boolean isStream(LevelChunk chunk, int x, int y, int z) {
+        if (!isFalling(chunk.getFluidState(x, y, z)) && !isFalling(chunk.getFluidState(x, y - 1, z))) {
+            return false;
+        }
+        for (Direction side : Direction.Plane.HORIZONTAL) {
+            LevelChunk beside = chunkAt(x + side.getStepX(), z + side.getStepZ());
+            if (beside != null && beside.getBlockState(pos.set(x + side.getStepX(), y, z + side.getStepZ())).isAir()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean isFalling(FluidState fluid) {
+        return fluid.hasProperty(FlowingFluid.FALLING) && fluid.getValue(FlowingFluid.FALLING);
+    }
+
+    /** The surface of the highest water between two heights, or negative infinity if there is none. Streams don't count. */
     private double height(int x, int z, double from, double to) {
         LevelChunk chunk = chunkAt(x, z);
         if (chunk != null) {
             int bottom = Math.max(Mth.floor(from), level.getMinBuildHeight());
             for (int y = Math.min(Mth.floor(to), level.getMaxBuildHeight() - 1); y >= bottom; y--) {
                 FluidState fluid = chunk.getFluidState(x, y, z);
-                if (fluid.is(FluidTags.WATER)) {
+                if (fluid.is(FluidTags.WATER) && !isStream(chunk, x, y, z)) {
                     return y + fluid.getHeight(chunk, pos.set(x, y, z));
                 }
             }
@@ -70,9 +90,17 @@ final class Sea {
         return height(Mth.floor(middle.x), Mth.floor(middle.z), middle.y - reach, middle.y + reach);
     }
 
+    /** Whether a point is under water of any kind, streams included. */
     boolean covers(Vector3d point) {
         int y = Mth.floor(point.y);
-        return height(Mth.floor(point.x), Mth.floor(point.z), y, y) > point.y;
+        int x = Mth.floor(point.x);
+        int z = Mth.floor(point.z);
+        LevelChunk chunk = chunkAt(x, z);
+        if (chunk == null) {
+            return false;
+        }
+        FluidState fluid = chunk.getFluidState(x, y, z);
+        return fluid.is(FluidTags.WATER) && y + fluid.getHeight(chunk, pos.set(x, y, z)) > point.y;
     }
 
     /** The sea around a whole ship at some moment, and how the ship lay in it. */

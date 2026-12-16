@@ -44,9 +44,12 @@ public final class ShipHull {
     /** How long to let changes add up before surveying the ship again. */
     private static final int SURVEY_DELAY = 5;
     private static final int SYNC_TICKS = 10;
+    /** How long to wait after a survey has failed. */
+    private static final int RETRY_TICKS = 1200;
     /** However many openings are under water, a pocket takes at least this many ticks to fill up. */
     private static final int FASTEST_FLOOD = 100;
 
+    private static int lastShape;
     private static final Map<ServerSubLevel, ShipHull> HULLS = new Reference2ObjectOpenHashMap<>();
 
     enum Status {
@@ -67,6 +70,8 @@ public final class ShipHull {
     private double pumping;
     /** Goes up whenever players need telling about the pockets again. */
     private int revision;
+    /** A number that no other set of pockets has had, on this ship or any other. */
+    private int shape = ++lastShape;
     private boolean unsynced;
 
     private long surveyAt;
@@ -134,6 +139,7 @@ public final class ShipHull {
         if (Sable.HELPER.getContaining(level, pos) instanceof ServerSubLevel ship) {
             ShipHull hull = HULLS.get(ship);
             if (hull != null && (hull.watertight.closedAxes(before, pos) != hull.watertight.closedAxes(after, pos)
+                    || hull.watertight.isSeeThrough(before, pos) != hull.watertight.isSeeThrough(after, pos)
                     || before.getFluidState().isEmpty() != after.getFluidState().isEmpty())) {
                 hull.surveyAt = Math.min(hull.surveyAt, level.getGameTime() + SURVEY_DELAY);
             }
@@ -158,6 +164,16 @@ public final class ShipHull {
 
     int revision() {
         return revision;
+    }
+
+    int shape() {
+        return shape;
+    }
+
+    /** Called whenever there are other pockets than before, or none. */
+    private void reshape() {
+        shape = ++lastShape;
+        revision++;
     }
 
     private void update(long now) {
@@ -207,11 +223,11 @@ public final class ShipHull {
         if (room > 0) {
             pocket.setWater(pocket.water() + Math.min(room, Math.min(inflow, (double) pocket.size() / FASTEST_FLOOD)));
         }
+        double drained = Math.min(power, pocket.water());
+        pocket.setWater(pocket.water() - drained);
         if (pocket.isBreached() && pocket.isFlooded()) {
             lost.add(pocket);
         }
-        double drained = Math.min(power, pocket.water());
-        pocket.setWater(pocket.water() - drained);
         return power - drained;
     }
 
@@ -225,7 +241,8 @@ public final class ShipHull {
             if (pocket.submerged() - pocket.water() > 0.5) {
                 pocket.setWater(pocket.submerged());
             }
-            return 0;
+            // The pumps leave this one be, and see to the others.
+            return power;
         }
         if (power > 0) {
             pocket.setWater(0);
@@ -251,7 +268,7 @@ public final class ShipHull {
         }
         pockets = left;
         surveyAt = now;
-        unsynced = true;
+        reshape();
     }
 
     /** Pushes the ship up by the weight of the sea that its air keeps out. */
@@ -295,7 +312,7 @@ public final class ShipHull {
             pockets = new ArrayList<>();
             status = Status.TOO_LARGE;
             outside = null;
-            revision++;
+            reshape();
             return;
         }
         HullShape shape = new HullShape(new CellBox(bounds.minX() - 1, bounds.minY() - 1, bounds.minZ() - 1,
@@ -347,26 +364,26 @@ public final class ShipHull {
     }
 
     private void finishSurvey(long now) {
-        List<HullSurvey.Found> found;
+        HullSurvey.Result result;
         try {
-            HullSurvey.Result result = survey.join();
-            found = result.pockets();
-            if (surveyed == pockets) {
-                outside = result.outside();
-            }
+            result = survey.join();
         } catch (CompletionException e) {
+            // Better to go on with the pockets there are than to sink the ship.
             SableSailing.LOGGER.error("Could not survey the hull of {}", ship, e);
-            found = List.of();
+            surveyAt = Math.min(surveyAt, now + RETRY_TICKS);
+            return;
+        } finally {
+            survey = null;
         }
-        survey = null;
         if (surveyed != pockets) {
             // A pocket was lost in the meantime, so this no longer follows on from how things are.
             surveyAt = now;
             return;
         }
+        outside = result.outside();
         List<AirPocket> newPockets = new ArrayList<>();
         List<DryRegion> newRegions = new ArrayList<>();
-        for (HullSurvey.Found space : found) {
+        for (HullSurvey.Found space : result.pockets()) {
             int same = -1;
             for (int i = 0; i < pockets.size(); i++) {
                 if (pockets.get(i).isSame(space)) {
@@ -388,8 +405,8 @@ public final class ShipHull {
                 old.remove(level);
             }
         }
-        if (status != Status.READY || !newPockets.equals(pockets)) {
-            revision++;
+        if (!newPockets.equals(pockets)) {
+            reshape();
         }
         pockets = newPockets;
         regions = newRegions;

@@ -119,10 +119,14 @@ public final class AirPocket {
 
     /** Takes over the water of another pocket that is the same space, and whether it is open. */
     void update(AirPocket other) {
-        water = other.water;
         open = other.open;
-        if (up != other.up) {
-            up = other.up;
+        update(other.water, other.up);
+    }
+
+    void update(double water, Direction up) {
+        setWater(water);
+        if (this.up != up) {
+            this.up = up;
             countLayers();
         }
     }
@@ -153,8 +157,9 @@ public final class AirPocket {
         return breached;
     }
 
+    /** Whether most of it is under the sea, and as full of water as that can make it. */
     boolean isFlooded() {
-        return submerged > 0 && water >= submerged - 0.5;
+        return submerged > size / 2.0 && water >= submerged - 0.5;
     }
 
     // The sea outside
@@ -347,9 +352,14 @@ public final class AirPocket {
         tag.putLongArray("Space", space.cells.toLongArray());
         tag.putLongArray("Fluid", fluid.toLongArray());
         tag.putLongArray("Shell", shell.toLongArray());
+        tag.putBoolean("Open", open);
+        return writeWater(tag);
+    }
+
+    /** Writes down just the part that changes. */
+    CompoundTag writeWater(CompoundTag tag) {
         tag.putDouble("Water", water);
         tag.putByte("Up", (byte) up.get3DDataValue());
-        tag.putBoolean("Open", open);
         return tag;
     }
 

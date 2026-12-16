@@ -291,8 +291,70 @@ class HullSurveyTest {
     void shipCutShortLosesThatEnd() {
         List<Found> before = survey(tub(9, 4, 5), List.of());
         List<Found> after = survey(tub(5, 4, 5), before);
+        // It has a wall at the new end, so it is as good as a ship that was built that short.
+        assertEquals(1, after.size());
+        assertFalse(after.getFirst().breached());
+        assertEquals(3 * 3 * 3, size(after.getFirst()));
+    }
+
+    @Test
+    void shipCutShortWithoutAnEndWallIsHoled() {
+        List<Found> before = survey(tub(9, 4, 5), List.of());
+        CellBox hull = tub(5, 4, 5);
+        for (int y = 2; y <= 4; y++) {
+            for (int z = 2; z <= 4; z++) {
+                clear(hull, 5, y, z);
+            }
+        }
+        List<Found> after = survey(hull, before);
+        assertEquals(1, after.size());
         assertTrue(after.getFirst().breached());
-        // Three rows inside what is left of the hull, and the one the end wall used to keep the sea out of.
-        assertEquals((3 + 1) * 3 * 3, size(after.getFirst()));
+        // The floor still reaches to where the end wall was.
+        assertEquals(4 * 3 * 3, size(after.getFirst()));
+    }
+
+    /** What is left is an ordinary open hull, with no air where its sides used to be. */
+    @Test
+    void airGoesWithTheSidesTakenDown() {
+        List<Found> before = survey(tub(5, 6, 6), List.of());
+        CellBox cut = new CellBox(0, 0, 0, 7, 10, 8);
+        for (int x = 1; x <= 5; x++) {
+            for (int z = 1; z <= 6; z++) {
+                for (int y = 1; y <= 3; y++) {
+                    if (y == 1 || x == 1 || x == 5 || z == 1 || z == 6) {
+                        cut.set(x, y, z);
+                    }
+                }
+            }
+        }
+        List<Found> after = survey(cut, before);
+        assertEquals(1, after.size());
+        assertFalse(after.getFirst().breached());
+        assertEquals(3 * 4 * 2, size(after.getFirst()));
+    }
+
+    @Test
+    void nothingIsLeftOfHullTakenApart() {
+        List<Found> before = survey(tub(7, 5, 7), List.of());
+        CellBox beam = new CellBox(0, 0, 0, 9, 9, 9);
+        for (int x = 1; x <= 7; x++) {
+            beam.set(x, 1, 4);
+        }
+        assertTrue(survey(beam, before).isEmpty());
+    }
+
+    /** One side gone altogether is still a hole, however big. */
+    @Test
+    void hullMissingOneSideFloodsFirst() {
+        List<Found> before = survey(tub(5, 4, 5), List.of());
+        CellBox hull = tub(5, 4, 5);
+        for (int y = 2; y <= 4; y++) {
+            for (int z = 2; z <= 4; z++) {
+                clear(hull, 1, y, z);
+            }
+        }
+        List<Found> after = survey(hull, before);
+        assertTrue(after.getFirst().breached());
+        assertEquals(27, size(after.getFirst()));
     }
 }
