@@ -2,18 +2,31 @@ package com.lincstoel.sablesailing;
 
 import net.neoforged.neoforge.common.ModConfigSpec;
 
-/** Server config: the wind, how hard it pushes a sail, and how well hulls float and flood. */
+/**
+ * Server config: the wind, how hard it pushes a sail, and how well hulls float and flood. Client config: whether to draw
+ * what is in hulls.
+ */
 public final class SailingConfig {
     public static final ModConfigSpec SPEC;
+    public static final ModConfigSpec CLIENT_SPEC;
+
+    /** How water gets into hulls and out again. */
+    public enum Flooding {
+        GRADUAL, INSTANT, OFF
+    }
 
     public static final ModConfigSpec.DoubleValue MIN_WIND;
     public static final ModConfigSpec.DoubleValue MAX_WIND;
     public static final ModConfigSpec.DoubleValue SHIFT_MINUTES;
     public static final ModConfigSpec.DoubleValue SAIL_FORCE;
     public static final ModConfigSpec.DoubleValue HULL_LIFT;
+    public static final ModConfigSpec.EnumValue<Flooding> FLOODING;
     public static final ModConfigSpec.DoubleValue FLOOD_RATE;
     public static final ModConfigSpec.DoubleValue PUMP_RATE;
     public static final ModConfigSpec.IntValue MAX_SHIP_SIZE;
+
+    /** Only there on clients. */
+    public static final ModConfigSpec.BooleanValue SHOW_HULLS;
 
     static {
         ModConfigSpec.Builder builder = new ModConfigSpec.Builder();
@@ -32,6 +45,12 @@ public final class SailingConfig {
         builder.push("hulls");
         HULL_LIFT = builder.comment("How hard a block of air inside a hull pushes up under water. A solid block pushes at 1.0.")
                 .defineInRange("lift", 1.0, 0.0, 100.0);
+        FLOODING = builder.comment("How water gets into a hull and out again.",
+                        "GRADUAL: a bit at a time, at the rates below.",
+                        "INSTANT: all at once, which is less work for the server and for players' computers. A hull dries out as",
+                        "soon as its pumps can draw water faster than it comes in, and fills up as soon as they can't.",
+                        "OFF: not at all. A hull that has been dry stays dry, even with a hole in it.")
+                .defineEnum("flooding", Flooding.GRADUAL);
         FLOOD_RATE = builder.comment("How many blocks of water come in each second through an opening one block wide.")
                 .defineInRange("floodRate", 2.0, 0.0, 1000.0);
         PUMP_RATE = builder.comment("How many blocks of water a Bilge Pump draws each second at 256 RPM.")
@@ -40,6 +59,15 @@ public final class SailingConfig {
                 .defineInRange("maxShipSize", 4_000_000, 1000, 100_000_000);
         builder.pop();
         SPEC = builder.build();
+
+        builder = new ModConfigSpec.Builder();
+        builder.push("hulls");
+        SHOW_HULLS = builder.comment("Whether to keep the sea from showing inside hulls, and to draw the water that has got into them.",
+                        "Turning it off saves some work for your computer. Ships float and flood just the same, and you can still",
+                        "walk about in a dry hull, but it looks as full of water as the sea around it.")
+                .define("showHulls", true);
+        builder.pop();
+        CLIENT_SPEC = builder.build();
     }
 
     private SailingConfig() {

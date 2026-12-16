@@ -1,10 +1,12 @@
 package com.lincstoel.sablesailing.hull;
 
+import com.lincstoel.sablesailing.SailingConfig;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Set;
 import java.util.WeakHashMap;
+import java.util.function.ToIntFunction;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.util.Mth;
@@ -16,6 +18,8 @@ import org.jetbrains.annotations.Nullable;
 public final class ShownPocket {
     /** Weak, as leaving a world doesn't tell the blocks in it. */
     private static final Set<ShownPocket> ALL = Collections.newSetFromMap(new WeakHashMap<>());
+    /** How many ticks the light on the water is good for. Looking it up is most of the work of drawing a big surface. */
+    private static final int LIGHT_TICKS = 10;
 
     private final AirPocket pocket;
     private final DryRegion region;
@@ -25,6 +29,9 @@ public final class ShownPocket {
     /** The blocks that the top of the water is in, all in one layer. */
     @Nullable
     private List<BlockPos> surface;
+    /** How brightly each of those is lit. */
+    private int[] light = new int[0];
+    private long lightUntil;
     private int surfaceLayer;
     private Direction surfaceUp;
 
@@ -52,7 +59,8 @@ public final class ShownPocket {
 
     void tick(Level level) {
         previousWater = water;
-        water = Math.abs(pocket.water() - water) < 0.01 ? pocket.water() : Mth.lerp(0.2, water, pocket.water());
+        boolean instant = SailingConfig.FLOODING.get() != SailingConfig.Flooding.GRADUAL;
+        water = instant || Math.abs(pocket.water() - water) < 0.01 ? pocket.water() : Mth.lerp(0.2, water, pocket.water());
         region.update(level, water);
     }
 
@@ -81,6 +89,7 @@ public final class ShownPocket {
             List<BlockPos> blocks = new ArrayList<>();
             pocket.forEachInLayer(layer, blocks::add);
             surface = blocks;
+            lightUntil = 0;
         }
         return waterLevel - layer;
     }
@@ -88,5 +97,14 @@ public final class ShownPocket {
     /** The blocks that the top of the water is in, as of the last call to {@link #surfaceHeight}. */
     public List<BlockPos> surface() {
         return surface == null ? List.of() : surface;
+    }
+
+    /** How brightly each block of {@link #surface} is lit, which is only looked up now and then. */
+    public int[] light(long time, ToIntFunction<BlockPos> lookUp) {
+        if (time >= lightUntil || time < lightUntil - LIGHT_TICKS) {
+            lightUntil = time + LIGHT_TICKS;
+            light = surface().stream().mapToInt(lookUp).toArray();
+        }
+        return light;
     }
 }

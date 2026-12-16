@@ -1,0 +1,117 @@
+package com.lincstoel.sablesailing.hull;
+
+import dev.ryanhcode.sable.companion.math.Pose3d;
+import dev.ryanhcode.sable.companion.math.Pose3dc;
+import it.unimi.dsi.fastutil.ints.IntList;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.SectionPos;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.tags.FluidTags;
+import net.minecraft.util.Mth;
+import net.minecraft.world.level.chunk.LevelChunk;
+import net.minecraft.world.level.material.FluidState;
+import org.jetbrains.annotations.Nullable;
+import org.joml.Vector3d;
+
+/** Looks for water in the chunks that are loaded, remembering the last one as the next look is mostly in it too. */
+final class Sea {
+    /** The height of the sea around a ship is usually looked up once for every square of this many columns. */
+    static final int TILE = 4;
+
+    private final ServerLevel level;
+    private final BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+    @Nullable
+    private LevelChunk chunk;
+    private int chunkX = Integer.MIN_VALUE;
+    private int chunkZ;
+
+    Sea(ServerLevel level) {
+        this.level = level;
+    }
+
+    /** How high the ship's own axes climb in the world, each over one block. */
+    static Vector3d climb(Pose3dc pose) {
+        return new Vector3d(pose.transformNormal(new Vector3d(1, 0, 0)).y, pose.transformNormal(new Vector3d(0, 1, 0)).y,
+                pose.transformNormal(new Vector3d(0, 0, 1)).y);
+    }
+
+    @Nullable
+    private LevelChunk chunkAt(int x, int z) {
+        int sectionX = SectionPos.blockToSectionCoord(x);
+        int sectionZ = SectionPos.blockToSectionCoord(z);
+        if (sectionX != chunkX || sectionZ != chunkZ) {
+            chunkX = sectionX;
+            chunkZ = sectionZ;
+            chunk = level.getChunkSource().getChunkNow(sectionX, sectionZ);
+        }
+        return chunk;
+    }
+
+    /** The surface of the highest water between two heights, or negative infinity if there is none. */
+    private double height(int x, int z, double from, double to) {
+        LevelChunk chunk = chunkAt(x, z);
+        if (chunk != null) {
+            int bottom = Math.max(Mth.floor(from), level.getMinBuildHeight());
+            for (int y = Math.min(Mth.floor(to), level.getMaxBuildHeight() - 1); y >= bottom; y--) {
+                FluidState fluid = chunk.getFluidState(x, y, z);
+                if (fluid.is(FluidTags.WATER)) {
+                    return y + fluid.getHeight(chunk, pos.set(x, y, z));
+                }
+            }
+        }
+        return Double.NEGATIVE_INFINITY;
+    }
+
+    /** The surface of the sea in the middle of a square of columns of a box on a ship, as far up and down as the box goes. */
+    double heightAt(Pose3dc pose, Vector3d climb, CellBox box, int x, int z, int size) {
+        double reach = (Math.abs(climb.x) * size + Math.abs(climb.y) * box.sizeY + Math.abs(climb.z) * size) / 2;
+        Vector3d middle = pose.transformPosition(new Vector3d(box.minX + x + Math.min(size, box.sizeX - x) / 2.0,
+                box.minY + box.sizeY / 2.0, box.minZ + z + Math.min(size, box.sizeZ - z) / 2.0));
+        return height(Mth.floor(middle.x), Mth.floor(middle.z), middle.y - reach, middle.y + reach);
+    }
+
+    boolean covers(Vector3d point) {
+        int y = Mth.floor(point.y);
+        return height(Mth.floor(point.x), Mth.floor(point.z), y, y) > point.y;
+    }
+
+    /** The sea around a whole ship at some moment, and how the ship lay in it. */
+    static final class Around {
+        private final Pose3d pose;
+        private final CellBox box;
+        private final int tile;
+        private final int tilesZ;
+        private final double[] levels;
+
+        /** @param tile how many columns each way to look up the height of the sea for at once */
+        Around(ServerLevel level, Pose3dc pose, CellBox box, int tile) {
+            this.pose = new Pose3d(pose);
+            this.box = box;
+            this.tile = tile;
+            tilesZ = Mth.positiveCeilDiv(box.sizeZ, tile);
+            levels = new double[Mth.positiveCeilDiv(box.sizeX, tile) * tilesZ];
+            Vector3d climb = climb(pose);
+            Sea sea = new Sea(level);
+            for (int i = 0; i < levels.length; i++) {
+                levels[i] = sea.heightAt(pose, climb, box, i / tilesZ * tile, i % tilesZ * tile, tile);
+            }
+        }
+
+        /** How many of these blocks of a space on the ship were below the sea. */
+        int countSubmerged(CellBox space, IntList cells) {
+            Vector3d climb = climb(pose);
+            double cornerHeight = pose.transformPosition(new Vector3d(box.minX, box.minY, box.minZ)).y;
+            int count = 0;
+            for (int cell : cells) {
+                int x = space.x(cell) - box.minX;
+                int y = space.y(cell) - box.minY;
+                int z = space.z(cell) - box.minZ;
+                double height = cornerHeight + climb.x * (x + 0.5) + climb.y * (y + 0.5) + climb.z * (z + 0.5);
+                if (height < levels[x / tile * tilesZ + z / tile]) {
+                    count++;
+                }
+            }
+            return count;
+        }
+    }
+}

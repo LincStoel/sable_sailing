@@ -29,6 +29,8 @@ A furled sail becomes rolls along the edge the winch is on. Each roll holds its 
 - Water gets past any block that the air from Create's fans does: open doors and trapdoors, and everything in the `create:fan_transparent` block tag. Add to the `sable_sailing:not_watertight` block tag for others that should leak.
 - `/sailing wind` tells how the wind blows, `/sailing wind hold <heading> <speed>` fixes it, and `/sailing wind release` lets it change again. Headings are in degrees, as on the F3 screen: 0 blows south, 90 west.
 - The server config sets how hard the wind blows, how often it shifts, and how hard it pushes each sail block. It also sets how well hulls float, how fast they flood and drain, and the largest ship a pump will survey.
+- `flooding` in the server config is `GRADUAL` by default. `INSTANT` fills and drains hulls all at once, which is less work for the server and for players' computers: a hull dries out as soon as its pumps can draw water faster than it comes in. With `OFF`, a hull that has been dry stays dry, even with a hole in it.
+- Players who need the frame rate can turn off `showHulls` in their own client config. The sea then shows inside hulls, but ships float and flood just the same.
 
 ## Requirements
 

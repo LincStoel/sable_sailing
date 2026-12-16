@@ -3,20 +3,15 @@ package com.lincstoel.sablesailing.hull;
 import dev.ryanhcode.sable.companion.math.Pose3dc;
 import dev.ryanhcode.sable.util.BoundedBitVolume3i;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
-import it.unimi.dsi.fastutil.ints.IntList;
 import java.util.Arrays;
 import java.util.BitSet;
 import java.util.function.Consumer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.Direction.Axis;
-import net.minecraft.core.SectionPos;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.level.ServerLevel;
-import net.minecraft.tags.FluidTags;
 import net.minecraft.util.Mth;
-import net.minecraft.world.level.chunk.LevelChunk;
-import net.minecraft.world.level.material.FluidState;
 import org.jetbrains.annotations.Nullable;
 import org.joml.Vector3d;
 
@@ -26,8 +21,6 @@ import org.joml.Vector3d;
  * <p>Its shape is fixed; a changed hull gets new pockets. All positions are the ship's own.
  */
 public final class AirPocket {
-    /** The sea's height is looked up once for every square of this many columns. */
-    private static final int TILE = 4;
     /** The most openings to look for water at in a tick. If more are low enough, it is an evenly spread sample of those. */
     private static final int OPENING_SAMPLES = 64;
     /** How far the ship has to turn past the halfway point before the water settles on another side. */
@@ -79,11 +72,11 @@ public final class AirPocket {
         size = air.cells.cardinality();
         IntArrayList runs = new IntArrayList();
         IntArrayList starts = new IntArrayList();
-        for (int tileX = 0; tileX < space.sizeX; tileX += TILE) {
-            for (int tileZ = 0; tileZ < space.sizeZ; tileZ += TILE) {
+        for (int tileX = 0; tileX < space.sizeX; tileX += Sea.TILE) {
+            for (int tileZ = 0; tileZ < space.sizeZ; tileZ += Sea.TILE) {
                 starts.add(runs.size());
-                for (int x = tileX; x < Math.min(tileX + TILE, space.sizeX); x++) {
-                    for (int z = tileZ; z < Math.min(tileZ + TILE, space.sizeZ); z++) {
+                for (int x = tileX; x < Math.min(tileX + Sea.TILE, space.sizeX); x++) {
+                    for (int z = tileZ; z < Math.min(tileZ + Sea.TILE, space.sizeZ); z++) {
                         addRuns(runs, x, z);
                     }
                 }
@@ -166,35 +159,25 @@ public final class AirPocket {
 
     // The sea outside
 
-    /** How high the ship's own axes climb in the world, each over one block. */
-    private static Vector3d climb(Pose3dc pose) {
-        return new Vector3d(pose.transformNormal(new Vector3d(1, 0, 0)).y, pose.transformNormal(new Vector3d(0, 1, 0)).y,
-                pose.transformNormal(new Vector3d(0, 0, 1)).y);
-    }
-
     private Vector3d corner(Pose3dc pose) {
         return pose.transformPosition(new Vector3d(space.minX, space.minY, space.minZ));
     }
 
     /** Looks up the height of the sea around the pocket, and which side of it the water inside lies on. */
     void feelSea(ServerLevel level, Pose3dc pose) {
-        Vector3d climb = climb(pose);
+        Vector3d climb = Sea.climb(pose);
         Sea sea = new Sea(level);
-        double reach = (Math.abs(climb.x) * TILE + Math.abs(climb.y) * space.sizeY + Math.abs(climb.z) * TILE) / 2;
-        Vector3d middle = new Vector3d();
         int tile = 0;
-        for (int tileX = 0; tileX < space.sizeX; tileX += TILE) {
-            for (int tileZ = 0; tileZ < space.sizeZ; tileZ += TILE) {
+        for (int tileX = 0; tileX < space.sizeX; tileX += Sea.TILE) {
+            for (int tileZ = 0; tileZ < space.sizeZ; tileZ += Sea.TILE) {
                 if (tileStarts[tile] < tileStarts[tile + 1]) {
-                    pose.transformPosition(middle.set(space.minX + Math.min(tileX + TILE / 2.0, space.sizeX - 1),
-                            space.minY + space.sizeY / 2.0, space.minZ + Math.min(tileZ + TILE / 2.0, space.sizeZ - 1)));
-                    seaLevels[tile] = sea.height(Mth.floor(middle.x), Mth.floor(middle.z), middle.y - reach, middle.y + reach);
+                    seaLevels[tile] = sea.heightAt(pose, climb, space, tileX, tileZ, Sea.TILE);
                 }
                 tile++;
             }
         }
         highestSea = Arrays.stream(seaLevels).max().orElse(Double.NEGATIVE_INFINITY);
-        submerged = displace(pose, middle);
+        submerged = displace(pose, new Vector3d());
         settle(climb);
     }
 
@@ -204,7 +187,7 @@ public final class AirPocket {
      * @param center set to the middle of that part, if there is any
      */
     double displace(Pose3dc pose, Vector3d center) {
-        Vector3d climb = climb(pose);
+        Vector3d climb = Sea.climb(pose);
         double cornerHeight = corner(pose).y;
         double volume = 0;
         double sumX = 0;
@@ -246,31 +229,13 @@ public final class AirPocket {
         return volume;
     }
 
-    /** How many of these blocks of the pocket are below the sea. */
-    int countSubmerged(Pose3dc pose, IntList cells) {
-        Vector3d climb = climb(pose);
-        double cornerHeight = corner(pose).y;
-        int tilesZ = (space.sizeZ + TILE - 1) / TILE;
-        int count = 0;
-        for (int cell : cells) {
-            int x = space.x(cell) - space.minX;
-            int y = space.y(cell) - space.minY;
-            int z = space.z(cell) - space.minZ;
-            double height = cornerHeight + climb.x * (x + 0.5) + climb.y * (y + 0.5) + climb.z * (z + 0.5);
-            if (height < seaLevels[x / TILE * tilesZ + z / TILE]) {
-                count++;
-            }
-        }
-        return count;
-    }
-
     /** Roughly how many of the pocket's openings are under water, whichever way the ship is lying. */
     double countWetOpenings(ServerLevel level, Pose3dc pose) {
         if (submerged <= 0) {
             return 0;
         }
         // Most are usually along the rim, high and dry. One hole in the keel mustn't get lost among them.
-        Vector3d climb = climb(pose);
+        Vector3d climb = Sea.climb(pose);
         double depth = highestSea - corner(pose).y;
         IntArrayList low = new IntArrayList();
         for (int i = 0; i < openings.length; i += 3) {
@@ -295,52 +260,6 @@ public final class AirPocket {
             }
         }
         return (double) wet * count / samples;
-    }
-
-    /** Looks for water in the chunks that are loaded, remembering the last one as the next look is mostly in it too. */
-    private static final class Sea {
-        private final ServerLevel level;
-        private final BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
-        @Nullable
-        private LevelChunk chunk;
-        private int chunkX = Integer.MIN_VALUE;
-        private int chunkZ;
-
-        Sea(ServerLevel level) {
-            this.level = level;
-        }
-
-        @Nullable
-        private LevelChunk chunkAt(int x, int z) {
-            int sectionX = SectionPos.blockToSectionCoord(x);
-            int sectionZ = SectionPos.blockToSectionCoord(z);
-            if (sectionX != chunkX || sectionZ != chunkZ) {
-                chunkX = sectionX;
-                chunkZ = sectionZ;
-                chunk = level.getChunkSource().getChunkNow(sectionX, sectionZ);
-            }
-            return chunk;
-        }
-
-        /** The surface of the highest water between two heights. */
-        double height(int x, int z, double from, double to) {
-            LevelChunk chunk = chunkAt(x, z);
-            if (chunk != null) {
-                int bottom = Math.max(Mth.floor(from), level.getMinBuildHeight());
-                for (int y = Math.min(Mth.floor(to), level.getMaxBuildHeight() - 1); y >= bottom; y--) {
-                    FluidState fluid = chunk.getFluidState(x, y, z);
-                    if (fluid.is(FluidTags.WATER)) {
-                        return y + fluid.getHeight(chunk, pos.set(x, y, z));
-                    }
-                }
-            }
-            return Double.NEGATIVE_INFINITY;
-        }
-
-        boolean covers(Vector3d point) {
-            int y = Mth.floor(point.y);
-            return height(Mth.floor(point.x), Mth.floor(point.z), y, y) > point.y;
-        }
     }
 
     // The water inside

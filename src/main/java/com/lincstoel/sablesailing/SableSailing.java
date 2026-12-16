@@ -27,6 +27,7 @@ public final class SableSailing {
         NeoForge.EVENT_BUS.addListener(ShipHull::onLevelTick);
         NeoForge.EVENT_BUS.addListener(ShipHull::onServerStopped);
         container.registerConfig(ModConfig.Type.SERVER, SailingConfig.SPEC);
+        container.registerConfig(ModConfig.Type.CLIENT, SailingConfig.CLIENT_SPEC);
     }
 
     public static ResourceLocation rl(String path) {

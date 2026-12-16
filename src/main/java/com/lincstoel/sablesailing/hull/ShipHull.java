@@ -74,6 +74,8 @@ public final class ShipHull {
     private CompletableFuture<HullSurvey.Result> survey;
     /** The pockets that the running survey started from. */
     private List<AirPocket> surveyed = List.of();
+    /** The sea as it was when the running survey started. */
+    private Sea.Around sea;
     /** Everywhere the sea could get to as of the last survey. Null before the first. */
     @Nullable
     private CellBox outside;
@@ -166,6 +168,7 @@ public final class ShipHull {
             startSurvey();
         }
         Pose3d pose = ship.logicalPose();
+        SailingConfig.Flooding flooding = SailingConfig.FLOODING.get();
         double power = pumping;
         List<AirPocket> lost = new ArrayList<>();
         for (int i = 0; i < pockets.size(); i++) {
@@ -173,13 +176,15 @@ public final class ShipHull {
             double waterBefore = pocket.water();
             Direction upBefore = pocket.up();
             pocket.feelSea(level, pose);
-            flood(pocket, pose);
-            if (pocket.isBreached() && pocket.isFlooded()) {
-                lost.add(pocket);
+            if (flooding == SailingConfig.Flooding.OFF) {
+                pocket.setWater(0);
+            } else {
+                boolean instant = flooding == SailingConfig.Flooding.INSTANT;
+                double inflow = instant || pocket.water() < pocket.submerged()
+                        ? pocket.countWetOpenings(level, pose) * SailingConfig.FLOOD_RATE.get() / 20 : 0;
+                power = instant ? flip(pocket, inflow, power)
+                        : flood(pocket, inflow, power, lost);
             }
-            double drained = Math.min(power, pocket.water());
-            power -= drained;
-            pocket.setWater(pocket.water() - drained);
             regions.get(i).update(level, pocket.water());
             unsynced |= pocket.water() != waterBefore || pocket.up() != upBefore && pocket.water() > 0;
         }
@@ -192,12 +197,40 @@ public final class ShipHull {
         }
     }
 
-    private void flood(AirPocket pocket, Pose3d pose) {
+    /**
+     * Lets water in and pumps it out a bit at a time.
+     *
+     * @return how much the pumps can still draw this tick
+     */
+    private static double flood(AirPocket pocket, double inflow, double power, List<AirPocket> lost) {
         double room = pocket.submerged() - pocket.water();
         if (room > 0) {
-            double inflow = pocket.countWetOpenings(level, pose) * SailingConfig.FLOOD_RATE.get() / 20;
             pocket.setWater(pocket.water() + Math.min(room, Math.min(inflow, (double) pocket.size() / FASTEST_FLOOD)));
         }
+        if (pocket.isBreached() && pocket.isFlooded()) {
+            lost.add(pocket);
+        }
+        double drained = Math.min(power, pocket.water());
+        pocket.setWater(pocket.water() - drained);
+        return power - drained;
+    }
+
+    /**
+     * The same all at once: the pocket is either dry or as full as the sea outside can make it. It is never lost, so that
+     * a faster pump can still dry it out.
+     */
+    private static double flip(AirPocket pocket, double inflow, double power) {
+        if (inflow > power) {
+            // Not for every last drop, or a ship that is settling would have players told about it all the while.
+            if (pocket.submerged() - pocket.water() > 0.5) {
+                pocket.setWater(pocket.submerged());
+            }
+            return 0;
+        }
+        if (power > 0) {
+            pocket.setWater(0);
+        }
+        return power - inflow;
     }
 
     /** Once a hull has filled up through a hole, what is left of it is whatever the next survey makes of it. */
@@ -271,6 +304,8 @@ public final class ShipHull {
             readChunk(holder.getChunk(), shape);
         }
         surveyed = pockets;
+        // The first survey decides whether a new ship starts out dry, right next to the sea, so that one looks closely.
+        sea = new Sea.Around(level, ship.logicalPose(), shape.solid, outside == null ? 1 : Sea.TILE);
         List<CellBox> before = pockets.stream().map(AirPocket::space).toList();
         CellBox outsideBefore = outside;
         survey = CompletableFuture.supplyAsync(() -> HullSurvey.survey(shape, before, outsideBefore),
@@ -329,7 +364,6 @@ public final class ShipHull {
             surveyAt = now;
             return;
         }
-        Pose3d pose = ship.logicalPose();
         List<AirPocket> newPockets = new ArrayList<>();
         List<DryRegion> newRegions = new ArrayList<>();
         for (HullSurvey.Found space : found) {
@@ -344,7 +378,7 @@ public final class ShipHull {
                 newRegions.add(regions.get(same));
             } else {
                 AirPocket pocket = new AirPocket(space);
-                pocket.setWater(waterIn(pocket, space, pose));
+                pocket.setWater(waterIn(space));
                 newPockets.add(pocket);
                 newRegions.add(new DryRegion(pocket));
             }
@@ -362,16 +396,15 @@ public final class ShipHull {
         status = Status.READY;
     }
 
-    /** A pocket keeps its share of the water in the old ones it is made from, and whatever of the sea it has shut in. */
-    private double waterIn(AirPocket pocket, HullSurvey.Found space, Pose3d pose) {
+    /**
+     * A pocket keeps its share of the water in the old ones it is made from, and whatever of the sea it has shut in. That
+     * goes by how things were when the survey started: the sea soon closes in where a ship has just been launched from.
+     */
+    private double waterIn(HullSurvey.Found space) {
         double water = 0;
         for (int i = 0; i < pockets.size(); i++) {
             water += pockets.get(i).water() * space.shared()[i] / pockets.get(i).space().cells.cardinality();
         }
-        if (!space.fromSea().isEmpty()) {
-            pocket.feelSea(level, pose);
-            water += pocket.countSubmerged(pose, space.fromSea());
-        }
-        return water;
+        return water + sea.countSubmerged(space.space(), space.fromSea());
     }
 }

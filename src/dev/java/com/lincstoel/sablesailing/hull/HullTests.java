@@ -8,6 +8,7 @@ import static com.lincstoel.sablesailing.sail.SailTests.require;
 import static com.lincstoel.sablesailing.sail.SailTests.superGlue;
 
 import com.lincstoel.sablesailing.SableSailing;
+import com.lincstoel.sablesailing.SailingConfig;
 import com.lincstoel.sablesailing.SailingRegistry;
 import com.lincstoel.sablesailing.sail.SailTests.Ship;
 import com.simibubi.create.AllBlocks;
@@ -19,13 +20,18 @@ import dev.ryanhcode.sable.sublevel.water_occlusion.WaterOcclusionContainer;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import net.minecraft.Util;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.Direction.Axis;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.gametest.framework.AfterBatch;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.DoorBlock;
@@ -81,7 +87,16 @@ public final class HullTests {
     }
 
     private static BilgePumpBlockEntity pump(GameTestHelper helper, Ship ship) {
-        return (BilgePumpBlockEntity) helper.getLevel().getBlockEntity(ship.at(helper, PUMP));
+        return pump(helper, ship, BlockPos.ZERO);
+    }
+
+    /** The pump of a ship that was built some way off from where they usually are. */
+    private static BilgePumpBlockEntity pump(GameTestHelper helper, Ship ship, BlockPos shift) {
+        return (BilgePumpBlockEntity) helper.getLevel().getBlockEntity(ship.at(helper, PUMP.offset(shift)));
+    }
+
+    private static int air(GameTestHelper helper, Ship ship, BlockPos shift) {
+        return pump(helper, ship, shift).getUpdateTag(helper.getLevel().registryAccess()).getInt("Air");
     }
 
     private static CompoundTag shown(GameTestHelper helper, Ship ship) {
@@ -227,6 +242,126 @@ public final class HullTests {
                     require(helper, isDry(helper, ship[0], HOLD), "The hold isn't dry");
                     require(helper, height(helper, ship[0], KEEL) > 4, "Should still float");
                 }).thenSucceed();
+    }
+
+    /** Built in the sea and launched while the server is too busy to survey it, until the sea has closed in around it. */
+    @GameTest(template = ARENA, batch = "hull_launched", timeoutTicks = 400)
+    public static void lateSurveyBringsNoWater(GameTestHelper helper) {
+        buildHull(helper, true);
+        BlockPos down = new BlockPos(0, -4, 0);
+        fill(helper, LOW.offset(down), HIGH.offset(down), STONE);
+        fill(helper, LOW.offset(1, 1, 1).offset(down), HIGH.offset(-1, 0, -1).offset(down), Blocks.AIR.defaultBlockState());
+        fill(helper, new BlockPos(1, 11, 1), new BlockPos(38, 14, 38), Blocks.AIR.defaultBlockState());
+        helper.setBlock(PUMP.offset(down), SailingRegistry.BILGE_PUMP.get().defaultBlockState());
+        // It sinks a little without its air, so it needs a deck to keep the sea from coming in over the rim.
+        fill(helper, new BlockPos(LOW.getX(), HIGH.getY(), LOW.getZ()).offset(down), HIGH.offset(down), STONE);
+        superGlue(helper, LOW.offset(down), HIGH.offset(down));
+        CountDownLatch busy = new CountDownLatch(1);
+        Ship[] ship = new Ship[1];
+        helper.startSequence().thenExecuteAfter(2, () -> {
+            for (int i = 0; i < Runtime.getRuntime().availableProcessors() * 2; i++) {
+                Util.backgroundExecutor().execute(() -> {
+                    try {
+                        busy.await(20, TimeUnit.SECONDS);
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                    }
+                });
+            }
+            ship[0] = launch(helper, LOW.offset(down));
+        }).thenExecuteAfter(30, () -> {
+            require(helper, air(helper, ship[0], down) == 0, "It shouldn't have been surveyed yet");
+            busy.countDown();
+        }).thenExecuteAfter(10, () -> {
+            require(helper, air(helper, ship[0], down) == AIR * 3 / 4, "Wrong amount of air: " + air(helper, ship[0], down));
+            int water = pump(helper, ship[0], down).getUpdateTag(helper.getLevel().registryAccess()).getInt("Water");
+            require(helper, water == 0, "It was launched dry, but has " + water + " water");
+        }).thenSucceed();
+    }
+
+    @GameTest(template = ARENA, batch = "hull_instant", timeoutTicks = 600)
+    public static void instantFloodingFillsAndDrainsAtOnce(GameTestHelper helper) {
+        SailingConfig.FLOODING.set(SailingConfig.Flooding.INSTANT);
+        buildHull(helper, true);
+        helper.setBlock(MOTOR, AllBlocks.CREATIVE_MOTOR.getDefaultState()
+                .setValue(CreativeMotorBlock.FACING, Direction.EAST));
+        drive(helper.getLevel(), helper.absolutePos(MOTOR), 0);
+        Ship[] ship = new Ship[1];
+        helper.startSequence().thenExecuteAfter(2, () -> ship[0] = launchHull(helper))
+                .thenExecuteAfter(100, () -> {
+                    require(helper, water(helper, ship[0]) == 0, "It has no hole yet");
+                    set(helper, ship[0], KEEL, Blocks.AIR.defaultBlockState());
+                })
+                .thenExecuteAfter(20, () -> {
+                    log("Holed", helper, ship[0]);
+                    // Bit by bit that would only have let in one or two.
+                    require(helper, water(helper, ship[0]) > 50, "Should have filled up, but has " + water(helper, ship[0]));
+                    set(helper, ship[0], KEEL, STONE);
+                })
+                .thenExecuteAfter(20, () -> {
+                    require(helper, water(helper, ship[0]) > 50, "The patch shouldn't have dried the ship out");
+                    drive(helper.getLevel(), ship[0].at(helper, MOTOR), 16);
+                })
+                .thenExecuteAfter(20, () -> {
+                    log("Drained", helper, ship[0]);
+                    require(helper, water(helper, ship[0]) == 0, "Not dry yet: " + water(helper, ship[0]));
+                })
+                .thenExecuteAfter(100, () -> require(helper, isDry(helper, ship[0], HOLD), "The hold isn't dry"))
+                .thenSucceed();
+    }
+
+    /** The pump draws a block a second at 8 RPM, and the hole lets in two. At 64 RPM it draws eight. */
+    @GameTest(template = ARENA, batch = "hull_instant_pumped", timeoutTicks = 600)
+    public static void instantFloodingDependsOnThePump(GameTestHelper helper) {
+        SailingConfig.FLOODING.set(SailingConfig.Flooding.INSTANT);
+        buildHull(helper, true);
+        helper.setBlock(MOTOR, AllBlocks.CREATIVE_MOTOR.getDefaultState()
+                .setValue(CreativeMotorBlock.FACING, Direction.EAST));
+        drive(helper.getLevel(), helper.absolutePos(MOTOR), 64);
+        Ship[] ship = new Ship[1];
+        helper.startSequence().thenExecuteAfter(2, () -> ship[0] = launchHull(helper))
+                .thenExecuteAfter(100, () -> set(helper, ship[0], KEEL, Blocks.AIR.defaultBlockState()))
+                .thenExecuteAfter(60, () -> {
+                    log("Pumping", helper, ship[0]);
+                    require(helper, water(helper, ship[0]) == 0, "The pump should keep up");
+                    drive(helper.getLevel(), ship[0].at(helper, MOTOR), 8);
+                })
+                .thenExecuteAfter(20, () -> {
+                    log("Too slow", helper, ship[0]);
+                    require(helper, water(helper, ship[0]) > 50, "The pump is too slow to keep up");
+                }).thenSucceed();
+    }
+
+    @GameTest(template = ARENA, batch = "hull_unfloodable", timeoutTicks = 600)
+    public static void holeLetsNothingInWithFloodingOff(GameTestHelper helper) {
+        SailingConfig.FLOODING.set(SailingConfig.Flooding.OFF);
+        buildHull(helper, true);
+        Ship[] ship = new Ship[1];
+        helper.startSequence().thenExecuteAfter(2, () -> ship[0] = launchHull(helper))
+                .thenExecuteAfter(100, () -> BlockPos.betweenClosed(KEEL, KEEL.offset(2, 0, 1)).forEach(pos ->
+                        set(helper, ship[0], pos, Blocks.AIR.defaultBlockState())))
+                .thenExecuteAfter(300, () -> {
+                    log("Unfloodable", helper, ship[0]);
+                    double height = height(helper, ship[0], KEEL);
+                    require(helper, water(helper, ship[0]) == 0, "It shouldn't have taken on water");
+                    require(helper, height > 4, "Should still float, but its keel is " + height + " up");
+                    require(helper, isDry(helper, ship[0], HOLD), "The hold isn't dry");
+                }).thenSucceed();
+    }
+
+    @AfterBatch(batch = "hull_instant")
+    public static void afterInstant(ServerLevel level) {
+        SailingConfig.FLOODING.set(SailingConfig.Flooding.GRADUAL);
+    }
+
+    @AfterBatch(batch = "hull_instant_pumped")
+    public static void afterInstantPumped(ServerLevel level) {
+        SailingConfig.FLOODING.set(SailingConfig.Flooding.GRADUAL);
+    }
+
+    @AfterBatch(batch = "hull_unfloodable")
+    public static void afterUnfloodable(ServerLevel level) {
+        SailingConfig.FLOODING.set(SailingConfig.Flooding.GRADUAL);
     }
 
     /** Doors change without telling their neighbours, and an open one in the side of a ship is a hole. */
