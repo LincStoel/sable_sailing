@@ -14,11 +14,21 @@ A furled sail becomes rolls along the edge the winch is on. Each roll holds its 
 
 **Flagpoles** show where the wind blows. Right-click one with more flagpoles to make it taller, with a banner to fly it, and with an empty hand to take the banner down.
 
+## Hulls
+
+**Put a Bilge Pump on a ship** and its hull keeps the sea out and floats on the air inside. The pump surveys the whole ship by itself, and again whenever the hull changes. Ships without one float as they always did.
+
+- An open hull holds air up to its rim, or up to the lowest gap in its side. A sealed hold is dry all the way up. Bulkheads make separate compartments.
+- Water comes in wherever an opening is under the sea: a hole, an open door, or the rim of a ship that has rolled too far. It comes in gradually, and the ship settles as it fills. A sealed hold stays dry even upside down.
+- Turn the pump to drain the ship. It keeps up with small leaks, and dries the ship out once the holes are patched or above the water. Faster is better, and so are more pumps.
+- Right-click the pump, or look at it with Engineer's Goggles, to see how much air the hull holds and how flooded it is.
+
 ### For modpacks and servers
 
 - Blocks in the `sable_sailing:sail_accessories` block tag can be part of a sail but don't catch the wind.
+- Water gets past any block that the air from Create's fans does: open doors and trapdoors, and everything in the `create:fan_transparent` block tag. Add to the `sable_sailing:not_watertight` block tag for others that should leak.
 - `/sailing wind` tells how the wind blows, `/sailing wind hold <heading> <speed>` fixes it, and `/sailing wind release` lets it change again. Headings are in degrees, as on the F3 screen: 0 blows south, 90 west.
-- The server config sets how hard the wind blows, how often it shifts, and how hard it pushes each sail block.
+- The server config sets how hard the wind blows, how often it shifts, and how hard it pushes each sail block. It also sets how well hulls float, how fast they flood and drain, and the largest ship a pump will survey.
 
 ## Requirements
 
@@ -31,6 +41,7 @@ A furled sail becomes rolls along the edge the winch is on. Each roll holds its 
 
 - `./gradlew build` builds the mod's jar into `build/libs/`.
 - `run-client.ps1` (or `./gradlew runClient`) launches the dev client, and `./gradlew runServer` a dev server. Both get Sable, Create and Create Aeronautics automatically.
+- `./gradlew test` runs the unit tests, which don't need the game.
 - `./gradlew runGameTestServer` runs the GameTests in `src/dev`, which aren't part of the released jar.
 - Versions and the mod's metadata are set in `gradle.properties`.
 

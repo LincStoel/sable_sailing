@@ -34,6 +34,7 @@ public final class SailingClient {
         event.registerEntityRenderer(SailingRegistry.SAIL_ENTITY.get(), ContraptionEntityRenderer::new);
         event.registerBlockEntityRenderer(SailingRegistry.HALYARD_WINCH_BE.get(), HalyardWinchRenderer::new);
         event.registerBlockEntityRenderer(SailingRegistry.FLAGPOLE_BE.get(), FlagpoleRenderer::new);
+        event.registerBlockEntityRenderer(SailingRegistry.BILGE_PUMP_BE.get(), BilgePumpRenderer::new);
     }
 
     private static void clientSetup(FMLClientSetupEvent event) {

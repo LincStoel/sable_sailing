@@ -1,5 +1,6 @@
 package com.lincstoel.sablesailing;
 
+import com.lincstoel.sablesailing.hull.ShipHull;
 import com.lincstoel.sablesailing.wind.WindCommand;
 import com.lincstoel.sablesailing.wind.WindPayload;
 import com.lincstoel.sablesailing.wind.Wind;
@@ -23,6 +24,8 @@ public final class SableSailing {
         NeoForge.EVENT_BUS.addListener(Wind::onServerTick);
         NeoForge.EVENT_BUS.addListener(Wind::onPlayerJoin);
         NeoForge.EVENT_BUS.addListener(WindCommand::register);
+        NeoForge.EVENT_BUS.addListener(ShipHull::onLevelTick);
+        NeoForge.EVENT_BUS.addListener(ShipHull::onServerStopped);
         container.registerConfig(ModConfig.Type.SERVER, SailingConfig.SPEC);
     }
 

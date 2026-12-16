@@ -1,0 +1,11 @@
+{
+  "variants": {
+    "axis=x": {
+      "model": "sable_sailing:block/bilge_pump"
+    },
+    "axis=z": {
+      "model": "sable_sailing:block/bilge_pump",
+      "y": 90
+    }
+  }
+}

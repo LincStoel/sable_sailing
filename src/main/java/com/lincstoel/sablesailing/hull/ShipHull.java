@@ -1,0 +1,351 @@
+package com.lincstoel.sablesailing.hull;
+
+import com.lincstoel.sablesailing.SableSailing;
+import com.lincstoel.sablesailing.SailingConfig;
+import com.lincstoel.sablesailing.SailingRegistry;
+import dev.ryanhcode.sable.Sable;
+import dev.ryanhcode.sable.api.physics.handle.RigidBodyHandle;
+import dev.ryanhcode.sable.companion.math.BoundingBox3ic;
+import dev.ryanhcode.sable.companion.math.Pose3d;
+import dev.ryanhcode.sable.sublevel.ServerSubLevel;
+import dev.ryanhcode.sable.sublevel.plot.PlotChunkHolder;
+import it.unimi.dsi.fastutil.objects.Reference2ObjectOpenHashMap;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import net.minecraft.Util;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.core.SectionPos;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.chunk.LevelChunk;
+import net.minecraft.world.level.chunk.LevelChunkSection;
+import net.neoforged.neoforge.event.server.ServerStoppedEvent;
+import net.neoforged.neoforge.event.tick.LevelTickEvent;
+import org.jetbrains.annotations.Nullable;
+import org.joml.Vector3d;
+
+/**
+ * The air inside a ship that has a Bilge Pump. Its pumps keep it going, and it is forgotten once there are none.
+ *
+ * <p>The whole ship is surveyed at once, shortly after any block changes that could let water in or keep it out. The
+ * server's own thread only notes down which blocks are watertight; {@link HullSurvey} does the rest in the background.
+ */
+public final class ShipHull {
+    /** Sable's own lift for a block under water. */
+    private static final double LIFT = 10.5;
+    /** Sable's own drag on a block under water. */
+    private static final double DRAG = 1.7;
+    /** How long to let changes add up before surveying the ship again. */
+    private static final int SURVEY_DELAY = 5;
+    private static final int SYNC_TICKS = 10;
+    /** However many openings are under water, a pocket takes at least this many ticks to fill up. */
+    private static final int FASTEST_FLOOD = 100;
+
+    private static final Map<ServerSubLevel, ShipHull> HULLS = new Reference2ObjectOpenHashMap<>();
+
+    enum Status {
+        NOT_ON_SHIP, SURVEYING, TOO_LARGE, READY
+    }
+
+    private final ServerSubLevel ship;
+    private final ServerLevel level;
+    private final Watertight watertight;
+    private List<AirPocket> pockets;
+    /** One for each of the pockets. */
+    private List<DryRegion> regions = new ArrayList<>();
+    private Status status = Status.SURVEYING;
+    /** The pump that updates the hull and tells players about it. */
+    private BilgePumpBlockEntity lead;
+    private long lastTick;
+    /** How much water the pumps can draw this tick, in blocks. */
+    private double pumping;
+    /** Goes up whenever players need telling about the pockets again. */
+    private int revision;
+    private boolean unsynced;
+
+    private long surveyAt;
+    @Nullable
+    private CompletableFuture<List<HullSurvey.Found>> survey;
+    /** The pockets that the running survey started from. */
+    private List<AirPocket> surveyed = List.of();
+
+    private ShipHull(ServerSubLevel ship, BilgePumpBlockEntity lead) {
+        this.ship = ship;
+        this.lead = lead;
+        level = ship.getLevel();
+        watertight = new Watertight(level);
+        pockets = lead.rememberedPockets();
+        pockets.forEach(pocket -> regions.add(new DryRegion(pocket)));
+        lastTick = level.getGameTime() - 1;
+        surveyAt = lastTick;
+    }
+
+    /** Called by each of the ship's pumps every tick. */
+    static ShipHull tick(ServerSubLevel ship, BilgePumpBlockEntity pump) {
+        ShipHull hull = HULLS.get(ship);
+        if (hull == null) {
+            hull = new ShipHull(ship, pump);
+            HULLS.put(ship, hull);
+        }
+        long now = hull.level.getGameTime();
+        if (now != hull.lastTick) {
+            hull.lastTick = now;
+            hull.lead = pump;
+            hull.update(now);
+            hull.pumping = 0;
+        }
+        hull.pumping += pump.drawPerTick();
+        return hull;
+    }
+
+    public static void onLevelTick(LevelTickEvent.Post event) {
+        if (event.getLevel() instanceof ServerLevel level && !HULLS.isEmpty()) {
+            HULLS.values().removeIf(hull -> {
+                boolean gone = hull.level == level
+                        && (hull.ship.isRemoved() || level.getGameTime() - hull.lastTick > 1);
+                if (gone) {
+                    hull.regions.forEach(region -> region.remove(level));
+                }
+                return gone;
+            });
+        }
+    }
+
+    public static void onServerStopped(ServerStoppedEvent event) {
+        HULLS.clear();
+    }
+
+    /** Called for every block that changes anywhere, so it has to be quick to see that there is nothing to do. */
+    public static void onBlockChanged(Level level, BlockPos pos, BlockState before, BlockState after) {
+        if (!(level instanceof ServerLevel serverLevel) || !serverLevel.getServer().isSameThread() || HULLS.isEmpty()) {
+            return;
+        }
+        if (Sable.HELPER.getContaining(level, pos) instanceof ServerSubLevel ship) {
+            ShipHull hull = HULLS.get(ship);
+            if (hull != null && hull.watertight.closedAxes(before, pos) != hull.watertight.closedAxes(after, pos)) {
+                hull.surveyAt = Math.min(hull.surveyAt, level.getGameTime() + SURVEY_DELAY);
+            }
+        }
+    }
+
+    boolean isLead(BilgePumpBlockEntity pump) {
+        return lead == pump;
+    }
+
+    Status status() {
+        return status;
+    }
+
+    List<AirPocket> pockets() {
+        return pockets;
+    }
+
+    int revision() {
+        return revision;
+    }
+
+    private void update(long now) {
+        if (survey != null && survey.isDone()) {
+            finishSurvey(now);
+        }
+        if (survey == null && now >= surveyAt) {
+            startSurvey();
+        }
+        Pose3d pose = ship.logicalPose();
+        double power = pumping;
+        List<AirPocket> lost = new ArrayList<>();
+        for (int i = 0; i < pockets.size(); i++) {
+            AirPocket pocket = pockets.get(i);
+            double waterBefore = pocket.water();
+            Direction upBefore = pocket.up();
+            pocket.feelSea(level, pose);
+            flood(pocket, pose);
+            if (pocket.isBreached() && pocket.isFlooded()) {
+                lost.add(pocket);
+            }
+            double drained = Math.min(power, pocket.water());
+            power -= drained;
+            pocket.setWater(pocket.water() - drained);
+            regions.get(i).update(level, pocket.water());
+            unsynced |= pocket.water() != waterBefore || pocket.up() != upBefore && pocket.water() > 0;
+        }
+        if (!lost.isEmpty()) {
+            forget(lost, now);
+        }
+        if (unsynced && now % SYNC_TICKS == 0) {
+            unsynced = false;
+            revision++;
+        }
+    }
+
+    private void flood(AirPocket pocket, Pose3d pose) {
+        double room = pocket.submerged() - pocket.water();
+        if (room > 0) {
+            double inflow = pocket.countWetOpenings(level, pose) * SailingConfig.FLOOD_RATE.get() / 20;
+            pocket.setWater(pocket.water() + Math.min(room, Math.min(inflow, (double) pocket.size() / FASTEST_FLOOD)));
+        }
+    }
+
+    /** Once a hull has filled up through a hole, what is left of it is whatever the next survey makes of it. */
+    private void forget(List<AirPocket> lost, long now) {
+        List<AirPocket> left = new ArrayList<>(pockets);
+        for (AirPocket pocket : lost) {
+            int index = left.indexOf(pocket);
+            left.remove(index);
+            regions.remove(index).remove(level);
+        }
+        pockets = left;
+        surveyAt = now;
+        unsynced = true;
+    }
+
+    /** Pushes the ship up by the weight of the sea that its air keeps out. */
+    void pushUp(RigidBodyHandle body, double timeStep) {
+        if (pockets.isEmpty()) {
+            return;
+        }
+        Pose3d pose = ship.logicalPose();
+        Vector3d up = pose.transformNormalInverse(new Vector3d(0, 1, 0));
+        Vector3d velocity = body.getLinearVelocity(new Vector3d());
+        Vector3d spin = body.getAngularVelocity(new Vector3d());
+        double lift = LIFT * SailingConfig.HULL_LIFT.get();
+        double mass = ship.getMassTracker().getMass();
+        for (AirPocket pocket : pockets) {
+            Vector3d center = new Vector3d();
+            double air = pocket.displace(pose, center) - pocket.water();
+            if (air <= 0) {
+                continue;
+            }
+            Vector3d arm = pose.transformNormal(new Vector3d(center).sub(ship.getMassTracker().getCenterOfMass()));
+            double rising = velocity.y + spin.cross(arm, new Vector3d()).y;
+            // Without drag a light hull would bob about for ever. It may slow the ship down, but never turn it round.
+            double drag = Math.min(DRAG * air * timeStep, mass / 2) * rising;
+            ship.getOrCreateQueuedForceGroup(SailingRegistry.AIR_POCKET_FORCE.get())
+                    .applyAndRecordPointForce(center, new Vector3d(up).mul(lift * air * timeStep - drag));
+        }
+    }
+
+    // Surveying
+
+    private void startSurvey() {
+        surveyAt = Long.MAX_VALUE;
+        BoundingBox3ic bounds = ship.getPlot().getBoundingBox();
+        // A block to spare all the way round, for the sea.
+        long sizeX = bounds.maxX() - bounds.minX() + 3L;
+        long sizeY = bounds.maxY() - bounds.minY() + 3L;
+        long sizeZ = bounds.maxZ() - bounds.minZ() + 3L;
+        if (sizeX * sizeY * sizeZ > SailingConfig.MAX_SHIP_SIZE.get()) {
+            regions.forEach(region -> region.remove(level));
+            regions = new ArrayList<>();
+            pockets = new ArrayList<>();
+            status = Status.TOO_LARGE;
+            revision++;
+            return;
+        }
+        HullShape shape = new HullShape(new CellBox(bounds.minX() - 1, bounds.minY() - 1, bounds.minZ() - 1,
+                (int) sizeX, (int) sizeY, (int) sizeZ));
+        for (PlotChunkHolder holder : ship.getPlot().getLoadedChunks()) {
+            readChunk(holder.getChunk(), shape);
+        }
+        surveyed = pockets;
+        List<CellBox> before = pockets.stream().map(AirPocket::space).toList();
+        survey = CompletableFuture.supplyAsync(() -> HullSurvey.survey(shape, before),
+                Util.backgroundExecutor());
+    }
+
+    private void readChunk(LevelChunk chunk, HullShape shape) {
+        CellBox box = shape.solid;
+        BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+        int west = chunk.getPos().getMinBlockX();
+        int north = chunk.getPos().getMinBlockZ();
+        LevelChunkSection[] sections = chunk.getSections();
+        for (int i = 0; i < sections.length; i++) {
+            LevelChunkSection section = sections[i];
+            if (section.hasOnlyAir()) {
+                continue;
+            }
+            int bottom = SectionPos.sectionToBlockCoord(chunk.getSectionYFromSectionIndex(i));
+            for (int x = 0; x < 16; x++) {
+                for (int z = 0; z < 16; z++) {
+                    for (int y = 0; y < 16; y++) {
+                        BlockState state = section.getBlockState(x, y, z);
+                        int axes = watertight.closedAxes(state, pos.set(west + x, bottom + y, north + z));
+                        if (axes == 0 || !box.contains(pos.getX(), pos.getY(), pos.getZ())) {
+                            continue;
+                        }
+                        int cell = box.index(pos.getX(), pos.getY(), pos.getZ());
+                        shape.close(cell, axes);
+                        if (watertight.isSeeThrough(state, pos)) {
+                            shape.seeThrough.set(cell);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private void finishSurvey(long now) {
+        List<HullSurvey.Found> found;
+        try {
+            found = survey.join();
+        } catch (CompletionException e) {
+            SableSailing.LOGGER.error("Could not survey the hull of {}", ship, e);
+            found = List.of();
+        }
+        survey = null;
+        if (surveyed != pockets) {
+            // A pocket was lost in the meantime, so this no longer follows on from how things are.
+            surveyAt = now;
+            return;
+        }
+        Pose3d pose = ship.logicalPose();
+        List<AirPocket> newPockets = new ArrayList<>();
+        List<DryRegion> newRegions = new ArrayList<>();
+        for (HullSurvey.Found space : found) {
+            int same = -1;
+            for (int i = 0; i < pockets.size(); i++) {
+                if (pockets.get(i).isSame(space)) {
+                    same = i;
+                }
+            }
+            if (same >= 0) {
+                newPockets.add(pockets.get(same));
+                newRegions.add(regions.get(same));
+            } else {
+                AirPocket pocket = new AirPocket(space);
+                pocket.setWater(waterIn(pocket, space, pose));
+                newPockets.add(pocket);
+                newRegions.add(new DryRegion(pocket));
+            }
+        }
+        for (DryRegion old : regions) {
+            if (!newRegions.contains(old)) {
+                old.remove(level);
+            }
+        }
+        if (status != Status.READY || !newPockets.equals(pockets)) {
+            revision++;
+        }
+        pockets = newPockets;
+        regions = newRegions;
+        status = Status.READY;
+    }
+
+    /** A pocket keeps its share of the water in the old ones it is made from. Any part of it that is new holds the sea. */
+    private double waterIn(AirPocket pocket, HullSurvey.Found space, Pose3d pose) {
+        double water = 0;
+        for (int i = 0; i < pockets.size(); i++) {
+            water += pockets.get(i).water() * space.shared()[i] / pockets.get(i).size();
+        }
+        if (!space.added().isEmpty()) {
+            pocket.feelSea(level, pose);
+            water += pocket.countSubmerged(pose, space.added());
+        }
+        return water;
+    }
+}

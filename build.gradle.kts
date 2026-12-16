@@ -29,6 +29,7 @@ neoForge {
     }
 
     addModdingDependenciesTo(dev)
+    addModdingDependenciesTo(sourceSets.test.get())
 
     mods {
         register(property("mod_id") as String) {

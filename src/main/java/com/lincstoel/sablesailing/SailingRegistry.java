@@ -2,6 +2,8 @@ package com.lincstoel.sablesailing;
 
 import com.lincstoel.sablesailing.flagpole.FlagpoleBlock;
 import com.lincstoel.sablesailing.flagpole.FlagpoleBlockEntity;
+import com.lincstoel.sablesailing.hull.BilgePumpBlock;
+import com.lincstoel.sablesailing.hull.BilgePumpBlockEntity;
 import com.lincstoel.sablesailing.sail.FurledSailBlock;
 import com.lincstoel.sablesailing.sail.FurledSailBlockEntity;
 import com.lincstoel.sablesailing.sail.HalyardWinchBlock;
@@ -56,6 +58,9 @@ public final class SailingRegistry {
     public static final DeferredBlock<FlagpoleBlock> FLAGPOLE = BLOCKS.registerBlock("flagpole",
             FlagpoleBlock::new, BlockBehaviour.Properties.of().mapColor(MapColor.WOOD).strength(1f, 2f)
                     .sound(SoundType.WOOD).noOcclusion());
+    public static final DeferredBlock<BilgePumpBlock> BILGE_PUMP = BLOCKS.registerBlock("bilge_pump",
+            BilgePumpBlock::new, BlockBehaviour.Properties.of().mapColor(MapColor.COLOR_ORANGE).strength(2f, 6f)
+                    .sound(SoundType.COPPER).noOcclusion());
     /** A rolled-up stretch of sail. Only a winch places it, so it has no item. */
     public static final DeferredBlock<FurledSailBlock> FURLED_SAIL = BLOCKS.registerBlock("furled_sail",
             FurledSailBlock::new, BlockBehaviour.Properties.of().mapColor(MapColor.WOOL).strength(0.8f)
@@ -76,6 +81,9 @@ public final class SailingRegistry {
     public static final DeferredHolder<BlockEntityType<?>, BlockEntityType<FlagpoleBlockEntity>> FLAGPOLE_BE =
             BLOCK_ENTITIES.register("flagpole", () -> BlockEntityType.Builder
                     .of(FlagpoleBlockEntity::new, FLAGPOLE.get()).build(null));
+    public static final DeferredHolder<BlockEntityType<?>, BlockEntityType<BilgePumpBlockEntity>> BILGE_PUMP_BE =
+            BLOCK_ENTITIES.register("bilge_pump", () -> BlockEntityType.Builder
+                    .of(BilgePumpBlockEntity::new, BILGE_PUMP.get()).build(null));
 
     // The same numbers as Create's own stationary contraptions.
     public static final DeferredHolder<EntityType<?>, EntityType<SailContraptionEntity>> SAIL_ENTITY =
@@ -89,16 +97,22 @@ public final class SailingRegistry {
     public static final DeferredHolder<ForceGroup, ForceGroup> WIND_FORCE = FORCE_GROUPS.register("wind",
             () -> new ForceGroup(Component.translatable("force_group.sable_sailing.wind"),
                     Component.translatable("force_group.sable_sailing.wind.description"), 0xBFE3EA, true));
+    /** The same for the lift of the air inside a hull. */
+    public static final DeferredHolder<ForceGroup, ForceGroup> AIR_POCKET_FORCE = FORCE_GROUPS.register("air_pockets",
+            () -> new ForceGroup(Component.translatable("force_group.sable_sailing.air_pockets"),
+                    Component.translatable("force_group.sable_sailing.air_pockets.description"), 0x3F9BD8, true));
 
     static {
         ITEMS.registerSimpleBlockItem(HALYARD_WINCH);
         ITEMS.registerSimpleBlockItem(FLAGPOLE);
+        ITEMS.registerSimpleBlockItem(BILGE_PUMP);
         TABS.register("main", () -> CreativeModeTab.builder()
                 .title(Component.translatable("itemGroup.sable_sailing"))
                 .icon(() -> HALYARD_WINCH.toStack())
                 .displayItems((parameters, output) -> {
                     output.accept(HALYARD_WINCH);
                     output.accept(FLAGPOLE);
+                    output.accept(BILGE_PUMP);
                 }).build());
     }
 
@@ -116,6 +130,7 @@ public final class SailingRegistry {
     private static void commonSetup(FMLCommonSetupEvent event) {
         event.enqueueWork(() -> {
             BlockStressValues.IMPACTS.register(HALYARD_WINCH.get(), () -> 4.0);
+            BlockStressValues.IMPACTS.register(BILGE_PUMP.get(), () -> 4.0);
             BlockMovementChecks.registerAttachedCheck(FurledSailBlock::isAttachedTowards);
         });
     }

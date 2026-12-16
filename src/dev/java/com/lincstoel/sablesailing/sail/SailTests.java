@@ -73,7 +73,7 @@ public final class SailTests {
         return AllBlocks.SAIL.getDefaultState().setValue(SailBlock.FACING, Direction.NORTH);
     }
 
-    private static void fill(GameTestHelper helper, BlockPos from, BlockPos to, BlockState state) {
+    public static void fill(GameTestHelper helper, BlockPos from, BlockPos to, BlockState state) {
         BlockPos.betweenClosed(from, to).forEach(pos -> helper.setBlock(pos, state));
     }
 
@@ -96,11 +96,11 @@ public final class SailTests {
         drive(helper.getLevel(), helper.absolutePos(MOTOR), speed);
     }
 
-    private static void drive(Level level, BlockPos motor, int speed) {
+    public static void drive(Level level, BlockPos motor, int speed) {
         BlockEntityBehaviour.get(level, motor, ScrollValueBehaviour.TYPE).setValue(speed);
     }
 
-    private static void superGlue(GameTestHelper helper, BlockPos from, BlockPos to) {
+    public static void superGlue(GameTestHelper helper, BlockPos from, BlockPos to) {
         helper.getLevel().addFreshEntity(new SuperGlueEntity(helper.getLevel(),
                 SuperGlueEntity.span(helper.absolutePos(from), helper.absolutePos(to))));
     }
@@ -127,8 +127,8 @@ public final class SailTests {
     }
 
     /** Where a ship is, and how far its blocks were moved to get there. */
-    private record Ship(ServerSubLevel level, BlockPos offset) {
-        BlockPos at(GameTestHelper helper, BlockPos pos) {
+    public record Ship(ServerSubLevel level, BlockPos offset) {
+        public BlockPos at(GameTestHelper helper, BlockPos pos) {
             return helper.absolutePos(pos).offset(offset);
         }
 
@@ -136,12 +136,12 @@ public final class SailTests {
             return (HalyardWinchBlockEntity) helper.getLevel().getBlockEntity(at(helper, WINCH));
         }
 
-        Vector3d velocity() {
+        public Vector3d velocity() {
             return RigidBodyHandle.of(level).getLinearVelocity(new Vector3d());
         }
 
         /** How far the ship leans from upright, in degrees. */
-        double lean() {
+        public double lean() {
             return Math.toDegrees(level.logicalPose().transformNormal(new Vector3d(0, 1, 0)).angle(new Vector3d(0, 1, 0)));
         }
     }
@@ -151,7 +151,7 @@ public final class SailTests {
         return launch(helper, WINCH.south());
     }
 
-    private static Ship launch(GameTestHelper helper, BlockPos from) {
+    public static Ship launch(GameTestHelper helper, BlockPos from) {
         try {
             BlockPos start = helper.absolutePos(from);
             Object result = Class.forName("dev.simulated_team.simulated.util.SimAssemblyHelper")
@@ -190,7 +190,7 @@ public final class SailTests {
         return winch.sail() == null ? 0 : winch.sail().getBlocks().size();
     }
 
-    private static void require(GameTestHelper helper, boolean condition, String message) {
+    public static void require(GameTestHelper helper, boolean condition, String message) {
         if (!condition) {
             helper.fail(message);
         }
@@ -608,7 +608,7 @@ public final class SailTests {
     }
 
     /** Clears away the ships of earlier tests, which lie where this one's is about to be. */
-    private static void clearShips(GameTestHelper helper) {
+    public static void clearShips(GameTestHelper helper) {
         SubLevelContainer ships = SubLevelContainer.getContainer(helper.getLevel());
         for (SubLevel wreck : List.copyOf(ships.getAllSubLevels())) {
             ships.removeSubLevel(wreck, SubLevelRemovalReason.REMOVED);

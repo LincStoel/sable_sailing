@@ -1,0 +1,36 @@
+{
+  "values": [
+    "#create:fan_transparent",
+    "#minecraft:fence_gates",
+    "minecraft:ladder",
+    "minecraft:scaffolding",
+    {
+      "id": "create:andesite_ladder",
+      "required": false
+    },
+    {
+      "id": "create:brass_ladder",
+      "required": false
+    },
+    {
+      "id": "create:copper_ladder",
+      "required": false
+    },
+    {
+      "id": "create:andesite_scaffolding",
+      "required": false
+    },
+    {
+      "id": "create:brass_scaffolding",
+      "required": false
+    },
+    {
+      "id": "create:copper_scaffolding",
+      "required": false
+    },
+    {
+      "id": "create:copycat_bars",
+      "required": false
+    }
+  ]
+}

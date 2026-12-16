@@ -1,0 +1,23 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "redstone",
+  "pattern": [
+    " P ",
+    "SAS"
+  ],
+  "key": {
+    "P": {
+      "item": "create:mechanical_pump"
+    },
+    "S": {
+      "tag": "c:ingots/copper"
+    },
+    "A": {
+      "item": "create:andesite_casing"
+    }
+  },
+  "result": {
+    "id": "sable_sailing:bilge_pump",
+    "count": 1
+  }
+}
