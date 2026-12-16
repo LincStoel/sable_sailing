@@ -41,6 +41,7 @@ A furled sail becomes rolls along the edge the winch is on. Each roll holds its 
 
 - `./gradlew build` builds the mod's jar into `build/libs/`.
 - `run-client.ps1` (or `./gradlew runClient`) launches the dev client, and `./gradlew runServer` a dev server. Both get Sable, Create and Create Aeronautics automatically.
+- The client also gets Sodium, Iris, Colorwheel and the BSL shaders, which you turn on in Iris's shader pack menu. Run `./gradlew runClient -Pshaders=false` to go without them, as Sable draws ships differently then.
 - `./gradlew test` runs the unit tests, which don't need the game.
 - `./gradlew runGameTestServer` runs the GameTests in `src/dev`, which aren't part of the released jar.
 - Versions and the mod's metadata are set in `gradle.properties`.

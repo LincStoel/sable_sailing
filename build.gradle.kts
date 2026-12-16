@@ -79,6 +79,11 @@ val sableMod: Configuration by configurations.creating
 val createMod: Configuration by configurations.creating
 // Create Aeronautics is only run, never compiled against: it brings the Physics Assembler and honey glue.
 val aeronauticsMod: Configuration by configurations.creating
+// Sodium, Iris and Colorwheel go into the client alone, along with BSL to look at things under. `-Pshaders=false` runs
+// it without them, as Sable draws ships and hides water differently then.
+val shaderMods: Configuration by configurations.creating
+val shaderPack: Configuration by configurations.creating
+val shaders = providers.gradleProperty("shaders").getOrElse("true").toBoolean()
 
 configurations.compileOnly {
     extendsFrom(sableMod, createMod)
@@ -89,6 +94,10 @@ dependencies {
     sableMod(modrinth("sable", "sable_version")) { isTransitive = false }
     createMod(modrinth("create", "create_version")) { isTransitive = false }
     aeronauticsMod(modrinth("create-aeronautics", "aeronautics_version")) { isTransitive = false }
+    shaderMods(modrinth("sodium", "sodium_version")) { isTransitive = false }
+    shaderMods(modrinth("iris", "iris_version")) { isTransitive = false }
+    shaderMods(modrinth("colorwheel", "colorwheel_version")) { isTransitive = false }
+    shaderPack(modrinth("bsl-shaders", "bsl_version") + "@zip") { isTransitive = false }
     // Classes that Sable's and Create's own extend or name in their signatures. They are jar-in-jars, so they are taken
     // out of the mods' jars for compiling.
     compileOnly(files(sableMod.files.map { jar ->
@@ -99,6 +108,12 @@ dependencies {
             include("META-INF/jarjar/ponder-*.jar", "META-INF/jarjar/flywheel-*.jar", "META-INF/jarjar/Registrate-*.jar")
         }
     }))
+    // To hide the sea from hulls when Sodium draws it, with or without a shader pack. Sodium's own jar is only a wrapper
+    // around the one with its classes.
+    compileOnly(files(shaderMods.files.filter { it.name.startsWith("sodium") }.map { jar ->
+        zipTree(jar).matching { include("META-INF/jarjar/net.caffeinemc.sodium-*.jar") }
+    }))
+    compileOnly(files(shaderMods.files.filter { it.name.startsWith("iris") }))
     "devImplementation"(sourceSets.main.get().output)
 
     testImplementation(platform("org.junit:junit-bom:6.0.0"))
@@ -108,6 +123,19 @@ dependencies {
 
 tasks.test {
     useJUnitPlatform()
+}
+
+// Pick it in Iris's own settings, which are left alone.
+val copyShaderPack = tasks.register<Copy>("copyShaderPack") {
+    group = "mod development"
+    description = "Copies BSL into run/shaderpacks."
+    from(shaderPack) { rename { "BSL.zip" } }
+    into(layout.projectDirectory.dir("run/shaderpacks"))
+}
+val removeShaderMods = tasks.register<Delete>("removeShaderMods") {
+    group = "mod development"
+    description = "Takes Sodium, Iris and Colorwheel back out of run/mods."
+    delete(listOf("sodium", "iris", "colorwheel").map { layout.projectDirectory.file("run/mods/$it.jar") })
 }
 
 // Adds the dev mods to the run's mods folder before each run. A copy rather than a sync, so other mods dropped in by
@@ -120,6 +148,14 @@ for ((run, dir) in listOf("Client" to "run", "Server" to "run-server", "GameTest
         from(createMod) { rename { "create.jar" } }
         from(aeronauticsMod) { rename { "create-aeronautics.jar" } }
         into(layout.projectDirectory.dir("$dir/mods"))
+        if (run == "Client") {
+            if (shaders) {
+                from(shaderMods) { rename("(sodium|iris|colorwheel)-.*", "$1.jar") }
+                dependsOn(copyShaderPack)
+            } else {
+                dependsOn(removeShaderMods)
+            }
+        }
     }
     // The prepare task rather than the run task, so runs started from the IDE get it too.
     tasks.matching { it.name == "prepare${run}Run" }.configureEach {

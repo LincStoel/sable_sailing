@@ -8,7 +8,7 @@
   ],
   "client": [
     "FogRendererMixin",
-    "LevelRendererMixin"
+    "ShipRendererMixin"
   ],
   "injectors": {
     "defaultRequire": 1

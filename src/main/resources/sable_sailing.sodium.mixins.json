@@ -1,0 +1,15 @@
+{
+  "required": false,
+  "minVersion": "0.8",
+  "package": "com.lincstoel.sablesailing.mixin.sodium",
+  "compatibilityLevel": "JAVA_21",
+  "client": [
+    "GlShaderMixin",
+    "ShaderChunkRendererMixin",
+    "SodiumWorldRendererMixin",
+    "WaterOcclusionRendererAccessor"
+  ],
+  "injectors": {
+    "defaultRequire": 0
+  }
+}
