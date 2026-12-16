@@ -11,6 +11,8 @@ import dev.ryanhcode.sable.sublevel.ServerSubLevel;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import net.createmod.catnip.lang.LangBuilder;
+import net.createmod.catnip.lang.LangNumberFormat;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -50,6 +52,8 @@ public class BilgePumpBlockEntity extends KineticBlockEntity implements BlockEnt
     /** In blocks, over the whole ship. */
     private int air;
     private int water;
+    /** How fast that is rising, in blocks per second. */
+    private float flow;
 
     /** The pockets as players see them. Only the ship's leading pump has any. */
     private List<ShownPocket> shown = new ArrayList<>();
@@ -82,6 +86,7 @@ public class BilgePumpBlockEntity extends KineticBlockEntity implements BlockEnt
             wasLead = lead;
             air = hull.pockets().stream().mapToInt(AirPocket::size).sum();
             water = Mth.ceil(hull.pockets().stream().mapToDouble(AirPocket::water).sum());
+            flow = (float) hull.flow();
             notifyUpdate();
         }
     }
@@ -245,7 +250,14 @@ public class BilgePumpBlockEntity extends KineticBlockEntity implements BlockEnt
                     addLine(tooltip, 0, ChatFormatting.GRAY, "air");
                     addLine(tooltip, 1, ChatFormatting.AQUA, "air.blocks", Math.max(0, air - water));
                     addLine(tooltip, 0, ChatFormatting.GRAY, "flooded");
-                    addLine(tooltip, 1, ChatFormatting.AQUA, "flooded.percent", Mth.ceil(100f * water / air));
+                    LangBuilder flooded = line(ChatFormatting.AQUA, "flooded.percent", Mth.ceil(100f * water / air));
+                    float rate = 100 * flow / air;
+                    // Any slower would be shown as 0.
+                    if (Math.abs(rate) >= 0.005f) {
+                        flooded.space().add(line(ChatFormatting.GRAY, "flooded.rate",
+                                (rate > 0 ? "+" : "") + LangNumberFormat.format(rate)));
+                    }
+                    flooded.forGoggles(tooltip, 1);
                 }
             }
         }
@@ -253,8 +265,11 @@ public class BilgePumpBlockEntity extends KineticBlockEntity implements BlockEnt
     }
 
     private static void addLine(List<Component> tooltip, int indent, ChatFormatting color, String key, Object... values) {
-        CreateLang.builder().add(Component.translatable("sable_sailing.bilge_pump." + key, values).withStyle(color))
-                .forGoggles(tooltip, indent);
+        line(color, key, values).forGoggles(tooltip, indent);
+    }
+
+    private static LangBuilder line(ChatFormatting color, String key, Object... values) {
+        return CreateLang.builder().add(Component.translatable("sable_sailing.bilge_pump." + key, values).withStyle(color));
     }
 
     // Saving
@@ -266,6 +281,7 @@ public class BilgePumpBlockEntity extends KineticBlockEntity implements BlockEnt
             tag.putString("Status", status.name());
             tag.putInt("Air", air);
             tag.putInt("Water", water);
+            tag.putFloat("Flow", flow);
             tag.putInt("Shape", hull == null ? -1 : hull.shape());
             if (waterOnly) {
                 ListTag waters = new ListTag();
@@ -304,6 +320,7 @@ public class BilgePumpBlockEntity extends KineticBlockEntity implements BlockEnt
                     : ShipHull.Status.NOT_ON_SHIP;
             air = tag.getInt("Air");
             water = tag.getInt("Water");
+            flow = tag.getFloat("Flow");
             if (!tag.contains("Waters")) {
                 shownShape = tag.getInt("Shape");
                 show(readPockets(pockets, worldPosition));

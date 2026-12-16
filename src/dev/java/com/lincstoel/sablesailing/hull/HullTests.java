@@ -205,18 +205,28 @@ public final class HullTests {
                 .thenExecuteAfter(200, () -> {
                     log("Before patching", helper, ship[0]);
                     require(helper, water(helper, ship[0]) > 5, "Should have taken on water");
+                    requireFlow(helper, ship[0], SailingConfig.FLOOD_RATE.get());
                     set(helper, ship[0], KEEL, STONE);
                 })
                 .thenExecuteAfter(60, () -> {
                     int water = water(helper, ship[0]);
                     require(helper, water > 5, "The patch shouldn't have dried the ship out");
+                    requireFlow(helper, ship[0], 0);
                     drive(helper.getLevel(), ship[0].at(helper, MOTOR), 64);
                 })
+                .thenExecuteAfter(25, () -> requireFlow(helper, ship[0], -SailingConfig.PUMP_RATE.get() / 4))
                 .thenWaitUntil(() -> helper.assertTrue(water(helper, ship[0]) == 0, "Not pumped dry yet"))
                 .thenExecute(() -> {
                     log("Pumped dry", helper, ship[0]);
                     require(helper, isDry(helper, ship[0], HOLD), "The hold isn't dry");
-                }).thenSucceed();
+                })
+                .thenExecuteAfter(25, () -> requireFlow(helper, ship[0], 0)).thenSucceed();
+    }
+
+    /** Checks how fast players are told that the water is rising, in blocks per second. */
+    private static void requireFlow(GameTestHelper helper, Ship ship, double flow) {
+        float told = shown(helper, ship).getFloat("Flow");
+        require(helper, Math.abs(told - flow) < 0.01, "The water should rise at " + flow + ", but players are told " + told);
     }
 
     @GameTest(template = ARENA, batch = "hull_capsized", timeoutTicks = 900)

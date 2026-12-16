@@ -73,6 +73,11 @@ public final class ShipHull {
     /** A number that no other set of pockets has had, on this ship or any other. */
     private int shape = ++lastShape;
     private boolean unsynced;
+    /** How fast the water in the whole ship is rising, in blocks per second. */
+    private double flow;
+    /** How much there was when that was last worked out, and in which set of pockets. */
+    private double measuredWater;
+    private int measuredShape;
 
     private long surveyAt;
     @Nullable
@@ -170,6 +175,11 @@ public final class ShipHull {
         return shape;
     }
 
+    /** How fast the water in the whole ship is rising, in blocks per second, or less than 0 if it is going down. */
+    double flow() {
+        return flow;
+    }
+
     /** Called whenever there are other pockets than before, or none. */
     private void reshape() {
         shape = ++lastShape;
@@ -207,10 +217,24 @@ public final class ShipHull {
         if (!lost.isEmpty()) {
             forget(lost, now);
         }
-        if (unsynced && now % SYNC_TICKS == 0) {
-            unsynced = false;
-            revision++;
+        if (now % SYNC_TICKS == 0) {
+            measureFlow(flooding);
+            if (unsynced) {
+                unsynced = false;
+                revision++;
+            }
         }
+    }
+
+    private void measureFlow(SailingConfig.Flooding flooding) {
+        double water = pockets.stream().mapToDouble(AirPocket::water).sum();
+        double flowBefore = flow;
+        // Water that comes or goes along with a pocket hasn't flowed anywhere, and nor has any that does so all at once.
+        flow = flooding == SailingConfig.Flooding.GRADUAL && measuredShape == shape
+                ? (water - measuredWater) * 20 / SYNC_TICKS : 0;
+        measuredWater = water;
+        measuredShape = shape;
+        unsynced |= flow != flowBefore;
     }
 
     /**
