@@ -92,7 +92,12 @@ final class Sea {
 
     /** The surface of the sea within a block of a point, or higher up if it is well under. Negative infinity if there is none. */
     double heightNear(Vector3d point) {
-        return height(Mth.floor(point.x), Mth.floor(point.z), point.y - 1, point.y + 1);
+        return heightNear(point, 1);
+    }
+
+    /** The same within some other distance of the point. */
+    double heightNear(Vector3d point, double reach) {
+        return height(Mth.floor(point.x), Mth.floor(point.z), point.y - reach, point.y + reach);
     }
 
     /** Whether a point is under water of any kind, streams included. */

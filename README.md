@@ -14,9 +14,16 @@ A furled sail becomes one long roll on the edge the winch is on, from one end of
 
 **Flagpoles** show where the wind blows. Right-click one with more flagpoles to make it taller, with a banner to fly it, and with an empty hand to take the banner down.
 
+**To sail across the wind**, give the ship a keel. Water resists anything long and narrow from moving sideways, so a ship with a keel goes where its bow points rather than wherever the wind pushes it.
+
+- A keel is any row of blocks under the ship that is longer than it is wide. It works best at three times as long or more, however thick it is. Deeper is better, and a few side by side work too. A long, narrow hull does some of it by itself.
+- A rudder is the same on a Swivel Bearing under the stern, and steers once the ship is moving. Create's own bearings won't do, as what they carry doesn't count as part of the ship.
+- A keel makes a ship lean more in a side wind, so build it wide or keep the weight low.
+- Create Aeronautics' Contraption Diagram shows it as Lateral Drag, next to Wind. If the wind's arrow is ahead of it, the bow turns away from the wind; if behind, into it. There is nothing to show while the ship lies still. The hull's diagram leaves out the forces on a rudder or sail that is on a Swivel Bearing.
+
 ## Hulls
 
-**Put a Bilge Pump on a ship** and its hull keeps the sea out and floats on the air inside. The pump surveys the whole ship by itself, and again whenever the hull changes. Ships without one float as they always did.
+**Put a Bilge Pump on a ship** and its hull keeps the sea out and floats on the air inside. The pump surveys the whole ship by itself, and again whenever the hull changes. Ships without one float on their blocks alone.
 
 - An open hull holds air up to its rim, or up to the lowest gap in its side. A sealed hold is dry all the way up. Bulkheads make separate compartments.
 - Water comes in wherever an opening is under the sea: a hole, an open door, or the rim of a ship that has rolled too far. It comes in gradually, and the ship settles as it fills. A sealed hold stays dry even upside down.
@@ -30,7 +37,7 @@ A furled sail becomes one long roll on the edge the winch is on, from one end of
 - Blocks in the `sable_sailing:sail_accessories` block tag can be part of a sail but don't catch the wind.
 - Water gets past any block that the air from Create's fans does: open doors and trapdoors, and everything in the `create:fan_transparent` block tag. Add to the `sable_sailing:not_watertight` block tag for others that should leak.
 - `/sailing wind` tells how the wind blows, `/sailing wind hold <heading> <speed>` fixes it, and `/sailing wind release` lets it change again. Headings are in degrees, as on the F3 screen: 0 blows south, 90 west.
-- The server config sets how hard the wind blows, how often it shifts, and how hard it pushes each sail block. It also sets how well hulls float, how fast they flood and drain, and the largest ship a pump will survey.
+- The server config sets how hard the wind blows, how often it shifts, and how hard it pushes each sail block. It also sets how well hulls float, how fast they flood and drain, how hard water resists slipping sideways (`lateralDrag`, or 0 for not at all), and the largest ship that can hold air or have a keel.
 - `flooding` in the server config is `GRADUAL` by default. `INSTANT` fills and drains hulls all at once, which is less work for the server and for players' computers: a hull dries out as soon as its pumps can draw water faster than it comes in. With `OFF`, a hull that has been dry stays dry, even with a hole in it.
 - Players who need the frame rate can turn off `showHulls` in their own client config. The sea then shows inside hulls, but ships float and flood just the same.
 

@@ -104,6 +104,10 @@ public final class SailingRegistry {
     public static final DeferredHolder<ForceGroup, ForceGroup> AIR_POCKET_FORCE = FORCE_GROUPS.register("air_pockets",
             () -> new ForceGroup(Component.translatable("force_group.sable_sailing.air_pockets"),
                     Component.translatable("force_group.sable_sailing.air_pockets.description"), 0x3F9BD8, true));
+    /** The same for the water's resistance to slipping sideways. */
+    public static final DeferredHolder<ForceGroup, ForceGroup> LATERAL_DRAG_FORCE = FORCE_GROUPS.register("lateral_drag",
+            () -> new ForceGroup(Component.translatable("force_group.sable_sailing.lateral_drag"),
+                    Component.translatable("force_group.sable_sailing.lateral_drag.description"), 0x2B4C9B, true));
 
     static {
         ITEMS.registerSimpleBlockItem(HALYARD_WINCH);

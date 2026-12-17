@@ -73,7 +73,7 @@ public final class HullTests {
     private static final int AIR = 9 * 7 * 4;
     private static final BlockState STONE = Blocks.STONE_BRICKS.defaultBlockState();
 
-    private static void fillPool(GameTestHelper helper) {
+    static void fillPool(GameTestHelper helper) {
         clearShips(helper);
         fill(helper, new BlockPos(0, 0, 0), new BlockPos(39, 10, 39), Blocks.GLASS.defaultBlockState());
         fill(helper, new BlockPos(1, 1, 1), new BlockPos(38, 8, 38), Blocks.WATER.defaultBlockState());

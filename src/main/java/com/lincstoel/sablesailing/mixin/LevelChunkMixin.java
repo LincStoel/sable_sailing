@@ -1,5 +1,6 @@
 package com.lincstoel.sablesailing.mixin;
 
+import com.lincstoel.sablesailing.hull.LateralDrag;
 import com.lincstoel.sablesailing.hull.ShipHull;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.Level;
@@ -25,6 +26,7 @@ abstract class LevelChunkMixin {
         // Null if the block was already the same.
         if (result.getReturnValue() != null) {
             ShipHull.onBlockChanged(level, pos, result.getReturnValue(), state);
+            LateralDrag.onBlockChanged(level, pos, result.getReturnValue(), state);
         }
     }
 }

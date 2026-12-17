@@ -854,7 +854,7 @@ public final class SailTests {
     }
 
     /** Starts a wind for a test that has the sea to itself. */
-    private static void blow(GameTestHelper helper, float heading) {
+    public static void blow(GameTestHelper helper, float heading) {
         clearShips(helper);
         Wind.of(helper.getLevel().getServer()).hold(helper.getLevel().getServer(), heading, 10);
     }
@@ -986,7 +986,7 @@ public final class SailTests {
                 .setValue(DirectionalAxisKineticBlock.AXIS_ALONG_FIRST_COORDINATE, true));
     }
 
-    private static Object call(Object target, String method) {
+    public static Object call(Object target, String method) {
         try {
             return target.getClass().getMethod(method).invoke(target);
         } catch (ReflectiveOperationException e) {
@@ -995,7 +995,7 @@ public final class SailTests {
     }
 
     /** Turns Simulated's swivel bearing as its cogwheel would. */
-    private static void turnSwivel(BlockEntity bearing, double degrees) {
+    public static void turnSwivel(BlockEntity bearing, double degrees) {
         try {
             for (String name : new String[]{"lastTargetAngleDegrees", "targetAngleDegrees"}) {
                 Field angle = bearing.getClass().getDeclaredField(name);

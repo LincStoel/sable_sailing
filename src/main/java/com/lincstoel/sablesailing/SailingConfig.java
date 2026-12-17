@@ -3,8 +3,8 @@ package com.lincstoel.sablesailing;
 import net.neoforged.neoforge.common.ModConfigSpec;
 
 /**
- * Server config: the wind, how hard it pushes a sail, and how well hulls float and flood. Client config: whether to draw
- * what is in hulls.
+ * Server config: the wind, how hard it pushes a sail, and how well hulls float, flood and hold their course. Client config:
+ * whether to draw what is in hulls.
  */
 public final class SailingConfig {
     public static final ModConfigSpec SPEC;
@@ -20,6 +20,7 @@ public final class SailingConfig {
     public static final ModConfigSpec.DoubleValue SHIFT_MINUTES;
     public static final ModConfigSpec.DoubleValue SAIL_FORCE;
     public static final ModConfigSpec.DoubleValue HULL_LIFT;
+    public static final ModConfigSpec.DoubleValue LATERAL_DRAG;
     public static final ModConfigSpec.EnumValue<Flooding> FLOODING;
     public static final ModConfigSpec.DoubleValue FLOOD_RATE;
     public static final ModConfigSpec.DoubleValue PUMP_RATE;
@@ -45,6 +46,10 @@ public final class SailingConfig {
         builder.push("hulls");
         HULL_LIFT = builder.comment("How hard a block of air inside a hull pushes up under water. A solid block pushes at 1.0.")
                 .defineInRange("lift", 1.0, 0.0, 100.0);
+        LATERAL_DRAG = builder.comment("How hard water resists each block of the length of a keel, rudder or narrow hull moving sideways.",
+                        "Sable's own drag on a block under water is 1.7 on this scale, whichever way it moves. With 0, ships slip",
+                        "sideways as easily as they go forwards.")
+                .defineInRange("lateralDrag", 8.0, 0.0, 100.0);
         FLOODING = builder.comment("How water gets into a hull and out again.",
                         "GRADUAL: a bit at a time, at the rates below.",
                         "INSTANT: all at once, which is less work for the server and for players' computers. A hull dries out as",
@@ -57,7 +62,7 @@ public final class SailingConfig {
                 .defineInRange("pumpRate", 32.0, 0.0, 10000.0);
         // Players are told the shape of a hull along with the chunk its pump is in, and are disconnected if a block there has
         // more than 2 MiB to say. At this size, a single hold as large as the ship takes about half of that.
-        MAX_SHIP_SIZE = builder.comment("The largest ship that can hold air, in blocks of the box around it, masts and all.")
+        MAX_SHIP_SIZE = builder.comment("The largest ship that can hold air or have a keel, in blocks of the box around it, masts and all.")
                 .defineInRange("maxShipSize", 4_000_000, 1000, 4_000_000);
         builder.pop();
         SPEC = builder.build();
