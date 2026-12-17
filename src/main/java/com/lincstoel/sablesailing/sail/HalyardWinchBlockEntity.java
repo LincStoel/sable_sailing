@@ -32,6 +32,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Predicate;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -42,6 +43,7 @@ import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.util.Mth;
 import net.minecraft.world.InteractionHand;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.DyeColor;
 import net.minecraft.world.level.Level;
@@ -88,6 +90,9 @@ public class HalyardWinchBlockEntity extends KineticBlockEntity
     private ScrollValueBehaviour turns;
     @Nullable
     private SailContraptionEntity sail;
+    /** The honey glue of the sail that was last unpacked, and when that was. */
+    private List<Entity> unpackedGlue = List.of();
+    private long unpackedAt = -1;
     @Nullable
     private List<SailForce.Cloth> cloth;
 
@@ -103,13 +108,17 @@ public class HalyardWinchBlockEntity extends KineticBlockEntity
         behaviours.add(turns);
     }
 
-    private Direction facing() {
-        return getBlockState().getValue(DirectionalKineticBlock.FACING);
-    }
-
-    /** Where the winch touches its sail. */
-    private BlockPos anchor() {
-        return worldPosition.relative(facing());
+    /** The side to take a sail from: the first that touches cloth, or failing that, an accessory such as a chain. */
+    private Direction findSail() {
+        List<Direction> sides = HalyardWinchBlock.sailSides(getBlockState());
+        for (Predicate<BlockState> wanted : List.<Predicate<BlockState>>of(SailBlocks::catchesWind, SailBlocks::isAllowed)) {
+            for (Direction side : sides) {
+                if (wanted.test(level.getBlockState(worldPosition.relative(side)))) {
+                    return side;
+                }
+            }
+        }
+        return sides.getFirst();
     }
 
     public boolean isFurled() {
@@ -153,7 +162,7 @@ public class HalyardWinchBlockEntity extends KineticBlockEntity
         if (adoptRolls()) {
             return;
         }
-        SailContraption contraption = new SailContraption(facing());
+        SailContraption contraption = new SailContraption(findSail());
         try {
             if (!contraption.assemble(level, worldPosition)) {
                 return;
@@ -214,6 +223,28 @@ public class HalyardWinchBlockEntity extends KineticBlockEntity
         }
     }
 
+    void onGlueUnpacked(List<Entity> honeyGlue) {
+        unpackedGlue = honeyGlue;
+        unpackedAt = level.getGameTime();
+    }
+
+    /**
+     * Has the sail's honey glue follow a winch that is being moved to or from a ship, or to another one. All that unpacks
+     * a set sail first, and by then the Physics Assembler has already looked for the glue that is to come along.
+     */
+    void takeGlueAlong(Level to, BlockPos offset) {
+        if (unpackedAt == level.getGameTime()) {
+            for (Entity glue : unpackedGlue) {
+                // On the way back to the world, it has seen to it itself.
+                if (!glue.isRemoved()) {
+                    HoneyGlue.place(to, glue.getBoundingBox().move(offset));
+                    glue.discard();
+                }
+            }
+        }
+        unpackedGlue = List.of();
+    }
+
     @Override
     public void remove() {
         if (!level.isClientSide) {
@@ -270,7 +301,7 @@ public class HalyardWinchBlockEntity extends KineticBlockEntity
     /** Swaps the sail for rolls along its edge, each taking the blocks nearest to it. */
     private void furl() {
         SailContraption contraption = sail();
-        BlockPos anchor = anchor();
+        BlockPos anchor = worldPosition.relative(contraption.getFacing());
         Map<SailLayout.Roll, List<StructureBlockInfo>> shares = shareOut(level, anchor, contraption);
         if (shares.isEmpty()) {
             openness = JAMMED;
@@ -303,12 +334,16 @@ public class HalyardWinchBlockEntity extends KineticBlockEntity
                 holder.store(worldPosition.subtract(pos), rollReach,
                         blocks.stream().map(block -> new PackedSailBlock(block.pos().subtract(roll.pos()),
                                 block.state(), block.nbt())).toList(),
-                        roll != atWinch ? List.of() : contraption.glue().stream()
-                                .map(box -> box.move(BlockPos.ZERO.subtract(roll.pos()))).toList());
+                        roll == atWinch ? from(roll, contraption.glue()) : List.of(),
+                        roll == atWinch ? from(roll, contraption.honeyGlue()) : List.of());
             }
         });
         level.playSound(null, worldPosition, SoundEvents.LEASH_KNOT_PLACE, SoundSource.BLOCKS, 1f, 0.8f);
         notifyUpdate();
+    }
+
+    private static List<AABB> from(SailLayout.Roll roll, List<AABB> glue) {
+        return glue.stream().map(box -> box.move(BlockPos.ZERO.subtract(roll.pos()))).toList();
     }
 
     /** Which of a sail's blocks go into which roll: each into the nearest. Empty if there is no room for any rolls. */
@@ -326,8 +361,8 @@ public class HalyardWinchBlockEntity extends KineticBlockEntity
     }
 
     /**
-     * The rolls that there is room for and that something holds up: the winch, a spar, or another roll. One across a gap
-     * in the sail's edge would hang in mid-air, and a ship would sail off without it.
+     * The rolls that there is room for and that something holds up: the winch, a spar, or another roll. One past a gap,
+     * where a roll was broken, would hang in mid-air, and a ship would sail off without it.
      */
     private static List<SailLayout.Roll> heldRolls(Level level, BlockPos anchor, SailContraption sail) {
         Map<BlockPos, SailLayout.Roll> loose = new LinkedHashMap<>();
@@ -358,11 +393,9 @@ public class HalyardWinchBlockEntity extends KineticBlockEntity
 
     /** The roll that a stretch of sail makes. It is a thick one if any full block is drawn up through it. */
     public static BlockState rollState(SailContraption sail, SailLayout.Roll roll, List<StructureBlockInfo> blocks) {
-        Direction.Axis compactAxis = sail.layout().compactAxis();
-        boolean thick = blocks.stream().anyMatch(block -> {
-            BlockPos apart = block.pos().subtract(roll.pos());
-            return apart.equals(BlockPos.ZERO.relative(compactAxis, apart.get(compactAxis))) && SailBlocks.isThick(block.state());
-        });
+        Direction.Axis along = roll.along().getAxis();
+        boolean thick = blocks.stream().anyMatch(block ->
+                block.pos().get(along) == roll.pos().get(along) && SailBlocks.isThick(block.state()));
         return SailingRegistry.FURLED_SAIL.get().defaultBlockState()
                 .setValue(FurledSailBlock.FACING, sail.getFacing().getOpposite())
                 .setValue(FurledSailBlock.ALONG, roll.along())
@@ -382,11 +415,22 @@ public class HalyardWinchBlockEntity extends KineticBlockEntity
         return counts.entrySet().stream().max(Map.Entry.comparingByValue()).map(Map.Entry::getKey).orElse(DyeColor.WHITE);
     }
 
-    /** This winch's rolls, which are all level with the block it touches. */
+    /** This winch's rolls, which are all on the same side of it. */
     private List<FurledSailBlockEntity> findRolls(int reach) {
+        for (Direction side : HalyardWinchBlock.sailSides(getBlockState())) {
+            List<FurledSailBlockEntity> rolls = findRolls(side, reach);
+            if (!rolls.isEmpty()) {
+                return rolls;
+            }
+        }
+        return List.of();
+    }
+
+    /** The rolls of a sail on one side, which are all level with the block that the winch touches there. */
+    private List<FurledSailBlockEntity> findRolls(Direction facing, int reach) {
         List<FurledSailBlockEntity> rolls = new ArrayList<>();
-        BlockPos anchor = anchor();
-        Direction.Axis axis = facing().getAxis();
+        BlockPos anchor = worldPosition.relative(facing);
+        Direction.Axis axis = facing.getAxis();
         BlockPos corner = new BlockPos(axis == Direction.Axis.X ? 0 : reach, axis == Direction.Axis.Y ? 0 : reach,
                 axis == Direction.Axis.Z ? 0 : reach);
         for (BlockPos pos : BlockPos.betweenClosed(anchor.subtract(corner), anchor.offset(corner))) {
@@ -394,7 +438,7 @@ public class HalyardWinchBlockEntity extends KineticBlockEntity
                 continue;
             }
             BlockState block = level.getBlockState(pos);
-            if (block.is(SailingRegistry.FURLED_SAIL) && block.getValue(FurledSailBlock.FACING) == facing().getOpposite()
+            if (block.is(SailingRegistry.FURLED_SAIL) && block.getValue(FurledSailBlock.FACING) == facing.getOpposite()
                     && level.getBlockEntity(pos) instanceof FurledSailBlockEntity roll && roll.winch().equals(worldPosition)) {
                 rolls.add(roll);
             }
@@ -405,9 +449,9 @@ public class HalyardWinchBlockEntity extends KineticBlockEntity
     /** A ship is loaded all at once, but a wide sail in the world may have rolls in chunks that aren't. */
     @SuppressWarnings("deprecation")
     private boolean areRollsLoaded() {
-        BlockPos anchor = anchor();
-        return Sable.HELPER.getContaining(this) != null || level.hasChunksAt(anchor.getX() - rollReach,
-                anchor.getZ() - rollReach, anchor.getX() + rollReach, anchor.getZ() + rollReach);
+        int reach = rollReach + 1;
+        return Sable.HELPER.getContaining(this) != null || level.hasChunksAt(worldPosition.getX() - reach,
+                worldPosition.getZ() - reach, worldPosition.getX() + reach, worldPosition.getZ() + reach);
     }
 
     private void unfurl() {
@@ -423,8 +467,10 @@ public class HalyardWinchBlockEntity extends KineticBlockEntity
             notifyUpdate();
             return;
         }
-        SailContraption contraption = new SailContraption(facing());
-        contraption.unroll(level, anchor(), rolls);
+        // The rolls say which side the sail is on, as they turn along with the winch when a ship or a bearing moves them.
+        Direction facing = rolls.getFirst().getBlockState().getValue(FurledSailBlock.FACING).getOpposite();
+        SailContraption contraption = new SailContraption(facing);
+        contraption.unroll(level, worldPosition.relative(facing), rolls);
         for (FurledSailBlockEntity roll : rolls) {
             roll.clearContent();
             level.setBlock(roll.getBlockPos(), Blocks.AIR.defaultBlockState(), Block.UPDATE_ALL);
@@ -452,7 +498,7 @@ public class HalyardWinchBlockEntity extends KineticBlockEntity
         if (state != State.SET || cloth().isEmpty()) {
             return;
         }
-        SailForce.Push push = SailForce.compute(ship, body, anchor(), cloth(), Wind.velocity(ship.getLevel()),
+        SailForce.Push push = SailForce.compute(ship, body, worldPosition.relative(sail().getFacing()), cloth(), Wind.velocity(ship.getLevel()),
                 SailingConfig.SAIL_FORCE.get() * openness);
         push.force().mul(timeStep);
         push.torque().mul(timeStep);

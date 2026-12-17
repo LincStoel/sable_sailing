@@ -9,6 +9,7 @@
   "entity.sable_sailing.sail": "Sail",
   "sable_sailing.assembly.no_sail": "The winch isn't touching a sail",
   "sable_sailing.assembly.not_a_sail": "%s at [%s %s %s] can't be part of a sail",
+  "sable_sailing.assembly.glued_to_winch": "The sail failed to assemble, the Halyard Winch is glued to the sail.",
   "sable_sailing.assembly.no_room": "There is no room along the winch for the furled sail",
   "sable_sailing.winch.unfurl_first": "Turn the winch to let the sail all the way out first",
   "sable_sailing.winch.turns": "Turning Needed to Furl",

@@ -6,6 +6,7 @@ import com.simibubi.create.api.contraption.ContraptionType;
 import com.simibubi.create.content.contraptions.AssemblyException;
 import com.simibubi.create.content.contraptions.Contraption;
 import com.simibubi.create.content.contraptions.MountedStorageManager;
+import com.simibubi.create.content.contraptions.StructureTransform;
 import com.simibubi.create.content.contraptions.glue.SuperGlueEntity;
 import com.simibubi.create.content.contraptions.render.ClientContraption;
 import com.simibubi.create.foundation.collision.CollisionList;
@@ -13,6 +14,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Queue;
 import java.util.Set;
 import net.createmod.catnip.data.Iterate;
@@ -20,6 +22,8 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.Tag;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
@@ -38,6 +42,13 @@ public class SailContraption extends Contraption {
     /** From the winch to the sail. */
     private Direction facing = Direction.DOWN;
     private HoneyGlue honeyGlue;
+    /**
+     * The glue on the winch, of either kind, which the sail has to stay out of. It is usually around the whole ship, so
+     * there is no telling which of the wool in it is sail and which is hull.
+     */
+    private List<AABB> winchGlue = List.of();
+    /** The honey glue that came out of the world with the sail, as {@link #superglue} is for the other kind. */
+    private final List<AABB> ownHoneyGlue = new ArrayList<>();
     private SailLayout layout;
 
     public SailContraption() {
@@ -62,7 +73,15 @@ public class SailContraption extends Contraption {
         if (!SailBlocks.isAllowed(level.getBlockState(touched))) {
             throw SailAssemblyException.noSail();
         }
-        honeyGlue = HoneyGlue.around(level, touched, winch);
+        honeyGlue = HoneyGlue.around(level, touched);
+        winchGlue = new ArrayList<>(honeyGlue.holding(winch));
+        // As far around as Create looks for it.
+        for (SuperGlueEntity glue : level.getEntitiesOfClass(SuperGlueEntity.class,
+                SuperGlueEntity.span(winch, winch).inflate(16))) {
+            if (glue.contains(winch)) {
+                winchGlue.add(glue.getBoundingBox());
+            }
+        }
         if (!searchMovedStructure(level, touched, null)) {
             return false;
         }
@@ -87,6 +106,9 @@ public class SailContraption extends Contraption {
             for (AABB box : roll.glue()) {
                 superglue.add(box.move(roll.getBlockPos().subtract(anchor)));
             }
+            for (AABB box : roll.honeyGlue()) {
+                ownHoneyGlue.add(box.move(roll.getBlockPos().subtract(anchor)));
+            }
         }
         startMoving(level);
     }
@@ -105,6 +127,10 @@ public class SailContraption extends Contraption {
             return false;
         }
         if (pos != null && blocks.containsKey(pos.subtract(anchor))) {
+            Vec3 center = Vec3.atCenterOf(pos);
+            if (winchGlue.stream().anyMatch(box -> box.contains(center))) {
+                throw SailAssemblyException.gluedToWinch();
+            }
             for (Direction direction : Iterate.directions) {
                 BlockPos next = pos.relative(direction);
                 if (!visited.contains(next) && !isAnchoringBlockAt(next) && honeyGlue.joins(pos, next)
@@ -128,20 +154,15 @@ public class SailContraption extends Contraption {
     }
 
     /**
-     * Takes the sail's blocks out of the world, along with the super glue that holds nothing else. Create's own version
-     * takes every box that touches them, but one may also be holding the winch to its ship. As the sail goes nowhere,
-     * that one can stay where it is.
+     * Takes the sail's blocks out of the world, along with the glue that holds nothing else. Create's own version
+     * takes every box that touches them, but one may also be holding something else on the ship. As the sail goes
+     * nowhere, that one can stay where it is.
      */
     void takeFromWorld(Level level) {
         Vec3 origin = Vec3.atLowerCornerOf(anchor);
-        AABB around = bounds.move(origin).inflate(16);
-        for (SuperGlueEntity glue : level.getEntitiesOfClass(SuperGlueEntity.class, around)) {
-            if (blocks.keySet().stream().anyMatch(pos -> glue.contains(pos.offset(anchor)))
-                    && !holdsOtherBlocks(level, glue.getBoundingBox())) {
-                superglue.add(glue.getBoundingBox().move(origin.scale(-1)));
-                glue.discard();
-            }
-        }
+        AABB around = bounds.move(origin);
+        takeGlue(level, level.getEntitiesOfClass(SuperGlueEntity.class, around.inflate(16)), superglue);
+        takeGlue(level, HoneyGlue.find(level, around), ownHoneyGlue);
         int flags = Block.UPDATE_MOVE_BY_PISTON | Block.UPDATE_SUPPRESS_DROPS | Block.UPDATE_KNOWN_SHAPE
                 | Block.UPDATE_CLIENTS | Block.UPDATE_IMMEDIATE;
         // Blocks that need support, such as banners, go first so that they don't pop off.
@@ -161,6 +182,29 @@ public class SailContraption extends Contraption {
         }
     }
 
+    private void takeGlue(Level level, List<? extends Entity> glue, List<AABB> taken) {
+        for (Entity box : glue) {
+            AABB bounds = box.getBoundingBox();
+            if (blocks.keySet().stream().anyMatch(pos -> bounds.contains(Vec3.atCenterOf(pos.offset(anchor))))
+                    && !holdsOtherBlocks(level, bounds)) {
+                taken.add(bounds.move(Vec3.atLowerCornerOf(anchor).scale(-1)));
+                box.discard();
+            }
+        }
+    }
+
+    /**
+     * Puts the honey glue back, which Create doesn't know to do along with the blocks.
+     *
+     * @param transform where those have gone
+     */
+    List<Entity> placeHoneyGlue(Level level, StructureTransform transform) {
+        List<Entity> placed = ownHoneyGlue.stream().map(box -> HoneyGlue.place(level, new AABB(
+                transform.apply(box.getMinPosition()), transform.apply(box.getMaxPosition())))).filter(Objects::nonNull).toList();
+        ownHoneyGlue.clear();
+        return placed;
+    }
+
     private boolean holdsOtherBlocks(Level level, AABB glue) {
         return BlockPos.betweenClosedStream(glue.deflate(0.25)).anyMatch(pos ->
                 !blocks.containsKey(pos.subtract(anchor)) && !level.getBlockState(pos).canBeReplaced());
@@ -168,6 +212,10 @@ public class SailContraption extends Contraption {
 
     List<AABB> glue() {
         return superglue;
+    }
+
+    List<AABB> honeyGlue() {
+        return ownHoneyGlue;
     }
 
     public SailLayout layout() {
@@ -206,12 +254,17 @@ public class SailContraption extends Contraption {
     public CompoundTag writeNBT(HolderLookup.Provider registries, boolean spawnPacket) {
         CompoundTag tag = super.writeNBT(registries, spawnPacket);
         tag.putInt("Facing", facing.get3DDataValue());
+        if (!spawnPacket) {
+            tag.put("HoneyGlue", HoneyGlue.save(ownHoneyGlue));
+        }
         return tag;
     }
 
     @Override
     public void readNBT(Level level, CompoundTag tag, boolean spawnData) {
         facing = Direction.from3DDataValue(tag.getInt("Facing"));
+        ownHoneyGlue.clear();
+        ownHoneyGlue.addAll(HoneyGlue.load(tag.getList("HoneyGlue", Tag.TAG_COMPOUND)));
         super.readNBT(level, tag, spawnData);
     }
 

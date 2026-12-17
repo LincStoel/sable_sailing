@@ -42,7 +42,7 @@
             12,
             10
           ],
-          "texture": "#end"
+          "texture": "#cloth"
         },
         "south": {
           "uv": [
@@ -51,7 +51,7 @@
             12,
             10
           ],
-          "texture": "#end"
+          "texture": "#cloth"
         },
         "up": {
           "uv": [
@@ -112,7 +112,7 @@
             13,
             9
           ],
-          "texture": "#end"
+          "texture": "#cloth"
         },
         "south": {
           "uv": [
@@ -121,7 +121,7 @@
             13,
             9
           ],
-          "texture": "#end"
+          "texture": "#cloth"
         },
         "up": {
           "uv": [
@@ -182,7 +182,7 @@
             11,
             11
           ],
-          "texture": "#end"
+          "texture": "#cloth"
         },
         "south": {
           "uv": [
@@ -191,7 +191,7 @@
             11,
             11
           ],
-          "texture": "#end"
+          "texture": "#cloth"
         },
         "up": {
           "uv": [
@@ -247,21 +247,21 @@
         },
         "north": {
           "uv": [
-            2,
-            2,
-            3,
-            8
-          ],
-          "texture": "#end"
-        },
-        "south": {
-          "uv": [
             13,
             2,
             14,
             8
           ],
-          "texture": "#end"
+          "texture": "#cloth"
+        },
+        "south": {
+          "uv": [
+            2,
+            2,
+            3,
+            8
+          ],
+          "texture": "#cloth"
         },
         "up": {
           "uv": [
@@ -317,21 +317,21 @@
         },
         "north": {
           "uv": [
-            13,
-            2,
-            14,
-            8
-          ],
-          "texture": "#end"
-        },
-        "south": {
-          "uv": [
             2,
             2,
             3,
             8
           ],
-          "texture": "#end"
+          "texture": "#cloth"
+        },
+        "south": {
+          "uv": [
+            13,
+            2,
+            14,
+            8
+          ],
+          "texture": "#cloth"
         },
         "up": {
           "uv": [

@@ -23,6 +23,10 @@ final class SailAssemblyException extends AssemblyException {
         return new SailAssemblyException(Component.translatable("sable_sailing.assembly.no_sail"), null);
     }
 
+    static SailAssemblyException gluedToWinch() {
+        return new SailAssemblyException(Component.translatable("sable_sailing.assembly.glued_to_winch"), null);
+    }
+
     static SailAssemblyException noRoom() {
         return new SailAssemblyException(Component.translatable("sable_sailing.assembly.no_room"), null);
     }

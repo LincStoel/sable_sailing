@@ -3,13 +3,17 @@ package com.lincstoel.sablesailing.sail;
 import com.lincstoel.sablesailing.SailingRegistry;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.simibubi.create.content.contraptions.ControlledContraptionEntity;
+import com.simibubi.create.content.contraptions.StructureTransform;
 import dev.ryanhcode.sable.api.block.BlockSubLevelLiftProvider;
 import dev.ryanhcode.sable.api.physics.PhysicsPipeline;
 import dev.ryanhcode.sable.api.sublevel.KinematicContraption;
 import dev.ryanhcode.sable.sublevel.system.SubLevelPhysicsSystem;
+import java.util.List;
 import java.util.Map;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction.Axis;
+import net.minecraft.util.Mth;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.level.Level;
 import net.neoforged.api.distmarker.Dist;
@@ -84,10 +88,19 @@ public class SailContraptionEntity extends ControlledContraptionEntity {
     @Override
     public void disassemble() {
         // Also called by the Physics Assembler, which unpacks every contraption on a ship before moving it.
-        if (isAlive() && !level().isClientSide && getController() instanceof HalyardWinchBlockEntity winch) {
+        boolean unpacking = isAlive() && !level().isClientSide;
+        HalyardWinchBlockEntity winch = unpacking && getController() instanceof HalyardWinchBlockEntity found ? found : null;
+        if (winch != null) {
             winch.onSailGone(this);
         }
+        StructureTransform transform = makeStructureTransform();
         super.disassemble();
+        if (unpacking && contraption instanceof SailContraption sail) {
+            List<Entity> glue = sail.placeHoneyGlue(level(), transform);
+            if (winch != null) {
+                winch.onGlueUnpacked(glue);
+            }
+        }
     }
 
     @Override
@@ -99,9 +112,12 @@ public class SailContraptionEntity extends ControlledContraptionEntity {
             return;
         }
         SailLayout layout = sail.layout();
-        Axis axis = layout.compactAxis();
-        float size = Math.max(openness, THINNEST);
-        double shift = layout.pivot() * (1 - size);
+        squeeze(pose, layout.compactAxis(), layout.pivot(), Math.max(openness, THINNEST));
+        squeeze(pose, layout.depthAxis(), layout.depthPivot(), Mth.lerp(openness, 1f / layout.depth(), 1));
+    }
+
+    private static void squeeze(PoseStack pose, Axis axis, double pivot, float size) {
+        double shift = pivot * (1 - size);
         pose.translate(axis == Axis.X ? shift : 0, axis == Axis.Y ? shift : 0, axis == Axis.Z ? shift : 0);
         pose.scale(axis == Axis.X ? size : 1, axis == Axis.Y ? size : 1, axis == Axis.Z ? size : 1);
     }

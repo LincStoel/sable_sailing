@@ -1,7 +1,6 @@
 {
   "parent": "sable_sailing:block/furled_sail/along_x",
   "textures": {
-    "cloth": "minecraft:block/white_wool",
-    "end": "create:block/sail/canvas_white"
+    "cloth": "minecraft:block/white_wool"
   }
 }

@@ -5,12 +5,12 @@ A sailing addon for [Sable](https://modrinth.com/mod/sable) and [Create](https:/
 ## Sailing
 
 1. **Build a sail** from Create's sails, wool, or anything else in Create's `windmill_sails` block tag. Any shape works, flat or not. Create's sails hold together by themselves; join other blocks with super glue or honey glue.
-2. **Put a Halyard Winch against it** and right-click the winch to assemble the sail. It refuses a sail that has anything else stuck to it, and says which block is the trouble.
+2. **Put a Halyard Winch against it** and right-click the winch to assemble the sail. The winch only has to touch it, like a Windmill Bearing touches its windmill. The sail can be on any side of the winch but its base and the ends of its shaft. It refuses a sail that has anything else stuck to it, and says which block is the trouble. It also refuses one that shares a box of glue with the winch, so leave the sail out of the box that holds the ship together.
 3. **Turn the winch** one way to furl the sail and the other way to let it out. The slider on the winch's side sets how many degrees that takes, from 45 to 2880. Right-click again with the sail all the way out to turn it back into blocks.
 
-A furled sail becomes rolls along the edge the winch is on. Each roll holds its share of the sail and drops it if broken. A half-furled sail catches half the wind.
+A furled sail becomes one long roll on the edge the winch is on, from one end of the sail to the other. Each block of it holds its share of the sail and drops it if broken. A half-furled sail catches half the wind.
 
-**To turn a sail to the wind**, build the winch and its sail on a Swivel Bearing from Create Aeronautics, then assemble the sail once the bearing is running. A shaft into the back of the bearing carries on through it to the winch. Create's own bearings can carry a winch and a furled sail, but the sail doesn't work while they do.
+**To turn a sail to the wind**, build the winch and its sail on a Swivel Bearing from Create Aeronautics, then assemble the sail once the bearing is running. Furl a sail made of wool before you start the bearing, or it is left behind. A shaft into the back of the bearing carries on through it to the winch. Create's own bearings can carry a winch and a furled sail, but the sail doesn't work while they do.
 
 **Flagpoles** show where the wind blows. Right-click one with more flagpoles to make it taller, with a banner to fly it, and with an empty hand to take the banner down.
 

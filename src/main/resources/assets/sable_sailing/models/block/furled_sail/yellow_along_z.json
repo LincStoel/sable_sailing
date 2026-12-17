@@ -1,7 +1,6 @@
 {
   "parent": "sable_sailing:block/furled_sail/along_z",
   "textures": {
-    "cloth": "minecraft:block/yellow_wool",
-    "end": "create:block/sail/canvas_yellow"
+    "cloth": "minecraft:block/yellow_wool"
   }
 }

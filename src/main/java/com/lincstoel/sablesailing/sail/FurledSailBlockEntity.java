@@ -2,7 +2,6 @@ package com.lincstoel.sablesailing.sail;
 
 import com.lincstoel.sablesailing.SailingRegistry;
 import com.simibubi.create.content.contraptions.StructureTransform;
-import com.simibubi.create.content.contraptions.glue.SuperGlueEntity;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.BiFunction;
@@ -26,6 +25,7 @@ import net.minecraft.world.phys.AABB;
 public class FurledSailBlockEntity extends BlockEntity implements Clearable {
     private final List<PackedSailBlock> sails = new ArrayList<>();
     private final List<AABB> glue = new ArrayList<>();
+    private final List<AABB> honeyGlue = new ArrayList<>();
     private BlockPos winch = BlockPos.ZERO;
     /** How far the sail's furthest roll is from the one at the winch. */
     private int reach;
@@ -43,11 +43,12 @@ public class FurledSailBlockEntity extends BlockEntity implements Clearable {
      * @param winch the winch that rolled the sail up, from this block
      * @param reach how far the sail's furthest roll is from the one at the winch
      */
-    void store(BlockPos winch, int reach, List<PackedSailBlock> sails, List<AABB> glue) {
+    void store(BlockPos winch, int reach, List<PackedSailBlock> sails, List<AABB> glue, List<AABB> honeyGlue) {
         this.winch = winch;
         this.reach = reach;
         this.sails.addAll(sails);
         this.glue.addAll(glue);
+        this.honeyGlue.addAll(honeyGlue);
         setChanged();
     }
 
@@ -67,8 +68,16 @@ public class FurledSailBlockEntity extends BlockEntity implements Clearable {
 
     /** The boxes of super glue, from this block. */
     List<AABB> glue() {
+        return turned(glue);
+    }
+
+    List<AABB> honeyGlue() {
+        return turned(honeyGlue);
+    }
+
+    private List<AABB> turned(List<AABB> boxes) {
         List<StructureTransform> turns = turns();
-        return glue.stream().map(box -> turn(box, turns, (part, turn) ->
+        return boxes.stream().map(box -> turn(box, turns, (part, turn) ->
                 new AABB(turn.apply(part.getMinPosition()), turn.apply(part.getMaxPosition())))).toList();
     }
 
@@ -76,6 +85,7 @@ public class FurledSailBlockEntity extends BlockEntity implements Clearable {
     public void clearContent() {
         sails.clear();
         glue.clear();
+        honeyGlue.clear();
         setChanged();
     }
 
@@ -142,13 +152,8 @@ public class FurledSailBlockEntity extends BlockEntity implements Clearable {
         ListTag sailList = new ListTag();
         sails.forEach(sail -> sailList.add(sail.save()));
         tag.put("Sails", sailList);
-        ListTag glueList = new ListTag();
-        for (AABB box : glue) {
-            CompoundTag boxTag = new CompoundTag();
-            SuperGlueEntity.writeBoundingBox(boxTag, box);
-            glueList.add(boxTag);
-        }
-        tag.put("Glue", glueList);
+        tag.put("Glue", HoneyGlue.save(glue));
+        tag.put("HoneyGlue", HoneyGlue.save(honeyGlue));
         tag.putLong("Winch", winch.asLong());
         tag.putInt("Reach", reach);
         tag.putInt("Facing", storedFacing.get3DDataValue());
@@ -160,12 +165,12 @@ public class FurledSailBlockEntity extends BlockEntity implements Clearable {
         super.loadAdditional(tag, registries);
         sails.clear();
         glue.clear();
+        honeyGlue.clear();
         for (Tag sail : tag.getList("Sails", Tag.TAG_COMPOUND)) {
             sails.add(PackedSailBlock.load((CompoundTag) sail, registries));
         }
-        for (Tag box : tag.getList("Glue", Tag.TAG_COMPOUND)) {
-            glue.add(SuperGlueEntity.readBoundingBox((CompoundTag) box));
-        }
+        glue.addAll(HoneyGlue.load(tag.getList("Glue", Tag.TAG_COMPOUND)));
+        honeyGlue.addAll(HoneyGlue.load(tag.getList("HoneyGlue", Tag.TAG_COMPOUND)));
         winch = BlockPos.of(tag.getLong("Winch"));
         reach = tag.getInt("Reach");
         if (tag.contains("Facing")) {

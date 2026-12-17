@@ -3,8 +3,12 @@ package com.lincstoel.sablesailing.sail;
 import com.lincstoel.sablesailing.SailingRegistry;
 import com.simibubi.create.content.kinetics.base.DirectionalAxisKineticBlock;
 import com.simibubi.create.foundation.block.IBE;
+import dev.ryanhcode.sable.api.block.BlockSubLevelAssemblyListener;
+import java.util.ArrayList;
+import java.util.List;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.ItemInteractionResult;
@@ -18,10 +22,11 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.BlockHitResult;
 
 /**
- * Takes in and lets out the sail it touches. Right-clicking it assembles the sail like any Create contraption, and
+ * Takes in and lets out a sail that touches its front, or either side that its shaft doesn't come out of. Right-clicking it assembles the sail like any Create contraption, and
  * turning its shaft furls or unfurls it.
  */
-public class HalyardWinchBlock extends DirectionalAxisKineticBlock implements IBE<HalyardWinchBlockEntity> {
+public class HalyardWinchBlock extends DirectionalAxisKineticBlock implements IBE<HalyardWinchBlockEntity>,
+        BlockSubLevelAssemblyListener {
     public HalyardWinchBlock(Properties properties) {
         super(properties);
     }
@@ -44,6 +49,20 @@ public class HalyardWinchBlock extends DirectionalAxisKineticBlock implements IB
             facing = clicked.getOpposite();
         }
         return context.getPlayer() != null && context.getPlayer().isShiftKeyDown() ? facing.getOpposite() : facing;
+    }
+
+    /** The sides that a sail can be on, the front first: all but the back and the two ends of the shaft. */
+    static List<Direction> sailSides(BlockState state) {
+        Direction front = state.getValue(FACING);
+        Direction.Axis shaft = ((HalyardWinchBlock) state.getBlock()).getRotationAxis(state);
+        List<Direction> sides = new ArrayList<>();
+        sides.add(front);
+        for (Direction side : Direction.values()) {
+            if (side.getAxis() != front.getAxis() && side.getAxis() != shaft) {
+                sides.add(side);
+            }
+        }
+        return sides;
     }
 
     private static boolean touchesSail(BlockPlaceContext context, Direction side) {
@@ -77,6 +96,12 @@ public class HalyardWinchBlock extends DirectionalAxisKineticBlock implements IB
             winch.unpackSail();
         }
         return super.onWrenched(state, context);
+    }
+
+    @Override
+    public void afterMove(ServerLevel from, ServerLevel to, BlockState state, BlockPos oldPos, BlockPos newPos) {
+        // The old winch is still there, until all of the ship has been moved.
+        withBlockEntityDo(from, oldPos, winch -> winch.takeGlueAlong(to, newPos.subtract(oldPos)));
     }
 
     @Override
