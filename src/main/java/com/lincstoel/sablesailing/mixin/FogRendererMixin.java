@@ -1,5 +1,6 @@
 package com.lincstoel.sablesailing.mixin;
 
+import com.lincstoel.sablesailing.client.HullCamera;
 import com.lincstoel.sablesailing.hull.ShownPocket;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
@@ -22,6 +23,6 @@ abstract class FogRendererMixin {
         FogType fog = original.call(camera);
         Minecraft game = Minecraft.getInstance();
         return fog == FogType.WATER && game.level != null && ShownPocket.isInOpenHull(game.level, camera.getPosition())
-                ? FogType.NONE : fog;
+                && !HullCamera.isUnderWater(camera) ? FogType.NONE : fog;
     }
 }

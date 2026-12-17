@@ -1,12 +1,15 @@
 package com.lincstoel.sablesailing.hull;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.lincstoel.sablesailing.hull.HullSurvey.Found;
+import java.util.BitSet;
 import java.util.List;
 import java.util.stream.IntStream;
+import net.minecraft.core.BlockPos;
 import org.junit.jupiter.api.Test;
 
 /** Surveys of small hulls: the outside runs from 1 to the given size along each axis, with the floor at y 1. */
@@ -64,6 +67,21 @@ class HullSurveyTest {
 
     private static int openings(Found found) {
         return found.openings().length / 3;
+    }
+
+    @Test
+    void boxAroundOthersHoldsAllOfThem() {
+        CellBox low = new CellBox(-3, 5, 0, 2, 2, 2);
+        CellBox far = new CellBox(1200, -4, 7, 3, 1, 5);
+        low.set(-3, 6, 1);
+        far.set(1202, -4, 11);
+        CellBox around = CellBox.around(List.of(low, far));
+        around.add(low);
+        around.add(far);
+        assertEquals(new CellBox(-3, -4, 0, 1206, 11, 12).volume(), around.volume());
+        assertTrue(around.get(-3, 6, 1) && around.get(1202, -4, 11));
+        assertEquals(2, around.cells.cardinality());
+        assertEquals(0, CellBox.around(List.of()).volume());
     }
 
     @Test
@@ -192,12 +210,12 @@ class HullSurveyTest {
         hull.set(3, 1, 3);
         Found patched = survey(hull, holed).getFirst();
         assertFalse(patched.breached());
-        assertEquals(27, patched.shared()[0]);
+        assertEquals(27, size(patched));
         assertTrue(patched.fromSea().isEmpty());
     }
 
     @Test
-    void shutDoorSharesOutTheWater() {
+    void shutDoorMakesTwoHolds() {
         CellBox hull = deckOver(tub(7, 4, 3), 7, 4, 3);
         List<Found> before = survey(hull, List.of());
         assertEquals(10, size(before.getFirst()));
@@ -205,22 +223,45 @@ class HullSurveyTest {
         hull.set(3, 3, 2);
         List<Found> after = survey(hull, before);
         assertEquals(2, after.size());
-        assertEquals(List.of(2, 6), after.stream().map(found -> found.shared()[0]).sorted().toList());
+        assertEquals(List.of(2, 6), after.stream().map(HullSurveyTest::size).sorted().toList());
     }
 
-    /** A door opened to a hold that is taking on water: both stay as they were until that one has filled up. */
+    /** A door opened to a hold that is taking on water: they are one from then on, and the doorway is no way in for the sea. */
     @Test
-    void openedDoorToHoledHoldWaits() {
+    void openedDoorToHoledHoldJoinsThem() {
         CellBox hull = deckOver(tub(7, 4, 3), 7, 4, 3);
         hull.set(4, 2, 2);
         hull.set(4, 3, 2);
-        List<Found> before = survey(hull, List.of());
-        assertEquals(2, before.size());
+        HullSurvey.Result sound = survey(new HullShape(hull), List.of(), null);
+        assertEquals(2, sound.pockets().size());
         clear(hull, 2, 1, 2);
+        HullSurvey.Result holed = survey(new HullShape(hull), sound.pockets(), sound.outside());
+        assertEquals(2, holed.pockets().size());
         clear(hull, 4, 2, 2);
-        List<Found> after = survey(hull, before);
-        assertEquals(2, after.size());
-        assertTrue(after.stream().allMatch(Found::breached));
+        HullSurvey.Result open = survey(new HullShape(hull), holed.pockets(), holed.outside());
+        assertEquals(1, open.pockets().size());
+        Found joined = open.pockets().getFirst();
+        assertTrue(joined.breached());
+        assertEquals(4 + 4 + 1, size(joined));
+        assertEquals(1, openings(joined));
+        assertTrue(joined.fromSea().isEmpty());
+        // It has to stay the same from one survey to the next, or it would look like a new one each time.
+        assertEquals(joined.space(), survey(new HullShape(hull), open.pockets(), open.outside()).pockets().getFirst().space());
+        // Shut again, they are two.
+        hull.set(4, 2, 2);
+        List<Found> shut = survey(new HullShape(hull), open.pockets(), open.outside()).pockets();
+        assertEquals(List.of(4, 4), shut.stream().map(HullSurveyTest::size).toList());
+        assertTrue(shut.getFirst().breached());
+        assertFalse(shut.getLast().breached());
+        assertEquals(0, openings(shut.getLast()));
+    }
+
+    @Test
+    void openingsAreSavedAndLoaded() {
+        AirPocket pocket = new AirPocket(survey(tub(5, 4, 6), List.of()).getFirst());
+        AirPocket loaded = AirPocket.read(pocket.write(BlockPos.ZERO), BlockPos.ZERO);
+        assertEquals(3 * 4 * 3, pocket.openings().length);
+        assertArrayEquals(pocket.openings(), loaded.openings());
     }
 
     /** Neither a door nor anything else that was inside the hull has any of the sea in it. */
@@ -356,5 +397,75 @@ class HullSurveyTest {
         List<Found> after = survey(hull, before);
         assertTrue(after.getFirst().breached());
         assertEquals(27, size(after.getFirst()));
+    }
+
+    /** So that the sea stays hidden right through it from when it is opened until the next survey. */
+    @Test
+    void shutHatchIsInTheShellOfBothHolds() {
+        CellBox hull = deckOver(deckOver(tub(5, 7, 5), 5, 4, 5), 5, 7, 5);
+        HullShape shape = with(hull, 3, 4, 3, HullShape.Y);
+        shape.seeThrough.set(hull.index(3, 4, 3));
+        List<Found> found = survey(shape, List.of());
+        assertEquals(2, found.size());
+        for (Found hold : found) {
+            assertTrue(hold.shell().get(hold.space().index(3, 4, 3)));
+        }
+    }
+
+    /** The same goes for solid blocks, but not for those that the sea would come in by. */
+    @Test
+    void shellHasSolidBlocksThatWouldBeDryIfBroken() {
+        List<Found> found = survey(deckOver(deckOver(tub(5, 7, 5), 5, 4, 5), 5, 7, 5), List.of());
+        assertEquals(2, found.size());
+        for (Found hold : found) {
+            assertTrue(hold.shell().get(hold.space().index(3, 4, 3)), "Deck between the holds");
+            boolean upper = hold.space().get(3, 5, 3);
+            int y = upper ? 5 : 2;
+            assertFalse(hold.shell().get(hold.space().index(1, y, 3)), "Side of the ship");
+            if (upper) {
+                assertTrue(hold.shell().get(hold.space().index(3, 7, 3)), "Top deck");
+            } else {
+                assertFalse(hold.shell().get(hold.space().index(3, 1, 3)), "Keel");
+            }
+        }
+    }
+
+    /** What the shell takes to be dry has to be what the next survey finds, whether or not there is a hole already. */
+    @Test
+    void brokenBlocksAreAsDryAsTheShellSaid() {
+        checkShell(false);
+        checkShell(true);
+    }
+
+    private static void checkShell(boolean holed) {
+        CellBox whole = deckOver(deckOver(tub(6, 7, 6), 6, 4, 6), 6, 7, 6);
+        // Part of the keel and of one side are two blocks thick.
+        whole.set(3, 2, 3);
+        whole.set(2, 3, 4);
+        HullSurvey.Result last = survey(new HullShape(whole), List.of(), null);
+        if (holed) {
+            clear(whole, 5, 1, 5);
+            last = survey(new HullShape(whole), last.pockets(), last.outside());
+            assertTrue(last.pockets().getFirst().breached());
+        }
+        List<Found> before = last.pockets();
+        for (int cell = whole.cells.nextSetBit(0); cell >= 0; cell = whole.cells.nextSetBit(cell + 1)) {
+            int x = whole.x(cell);
+            int y = whole.y(cell);
+            int z = whole.z(cell);
+            boolean facesHold = before.stream().anyMatch(hold -> hold.space().get(x - 1, y, z)
+                    || hold.space().get(x + 1, y, z) || hold.space().get(x, y - 1, z) || hold.space().get(x, y + 1, z)
+                    || hold.space().get(x, y, z - 1) || hold.space().get(x, y, z + 1));
+            if (!facesHold) {
+                continue;
+            }
+            boolean inShell = before.stream().anyMatch(hold -> hold.space().contains(x, y, z)
+                    && hold.shell().get(hold.space().index(x, y, z)));
+            CellBox broken = new CellBox(0, 0, 0, whole.sizeX, whole.sizeY, whole.sizeZ,
+                    (BitSet) whole.cells.clone());
+            clear(broken, x, y, z);
+            boolean dry = survey(new HullShape(broken), before, last.outside()).pockets().stream().anyMatch(hold -> hold.space().get(x, y, z));
+            assertEquals(dry, inShell, x + " " + y + " " + z);
+        }
     }
 }

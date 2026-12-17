@@ -1,6 +1,7 @@
 package com.lincstoel.sablesailing.client;
 
 import com.lincstoel.sablesailing.SailingConfig;
+import com.lincstoel.sablesailing.client.iris.PackWater;
 import com.lincstoel.sablesailing.hull.BilgePumpBlockEntity;
 import com.lincstoel.sablesailing.hull.ShownPocket;
 import com.mojang.blaze3d.vertex.PoseStack;
@@ -8,6 +9,7 @@ import com.mojang.blaze3d.vertex.VertexConsumer;
 import com.simibubi.create.content.kinetics.base.KineticBlockEntityRenderer;
 import com.simibubi.create.foundation.blockEntity.renderer.SmartBlockEntityRenderer;
 import dev.ryanhcode.sable.Sable;
+import dev.ryanhcode.sable.sublevel.ClientSubLevel;
 import dev.ryanhcode.sable.sublevel.SubLevel;
 import java.util.List;
 import net.minecraft.client.Minecraft;
@@ -24,11 +26,14 @@ import net.minecraft.core.Direction.Axis;
 import net.minecraft.util.FastColor;
 import net.minecraft.world.inventory.InventoryMenu;
 import net.minecraft.world.level.material.Fluids;
+import net.neoforged.fml.ModList;
 import net.neoforged.neoforge.client.extensions.common.IClientFluidTypeExtensions;
 import org.joml.Vector3f;
 
 /** Draws the pump's shaft, and the top of any water that has got into the ship. */
 public class BilgePumpRenderer extends SmartBlockEntityRenderer<BilgePumpBlockEntity> {
+    static final boolean IRIS = ModList.get().isLoaded("iris");
+
     public BilgePumpRenderer(BlockEntityRendererProvider.Context context) {
         super(context);
     }
@@ -43,27 +48,66 @@ public class BilgePumpRenderer extends SmartBlockEntityRenderer<BilgePumpBlockEn
         if (!SailingConfig.SHOW_HULLS.get()) {
             return;
         }
+        boolean pack = IRIS && PackWater.isPackInUse();
+        // Shader packs shade what is under water in ways of their own, and this would look like a solid sheet to them.
+        if (pump.shownPockets().isEmpty() || pack && PackWater.isDrawingShadows()) {
+            return;
+        }
+        // Sable only hides the sea from a hull where it is drawn with the world's own water, which neither of these is.
+        VertexConsumer buffer = pack ? PackWater.buffer()
+                : buffers.getBuffer(RenderType.entityTranslucent(InventoryMenu.BLOCK_ATLAS));
+        int color = waterColor(pump);
         for (ShownPocket pocket : pump.shownPockets()) {
-            float height = pocket.surfaceHeight(partialTick);
-            if (height > 0) {
-                renderWater(pump, pocket, height, pose, buffers);
+            for (ShownPocket part : pocket.parts()) {
+                float height = part.surfaceHeight(partialTick);
+                if (height > 0) {
+                    renderWater(pump, part, height, color, pose, buffer, pack);
+                }
+            }
+            if (Sable.HELPER.getContaining(pump) instanceof ClientSubLevel ship) {
+                pocket.drawQuads(ship.renderPose(), partialTick, (block, flowing, corners) ->
+                        renderQuad(pump, block, flowing, corners, color, pose, buffer, pack));
             }
         }
     }
 
-    private static void renderWater(BilgePumpBlockEntity pump, ShownPocket pocket, float height, PoseStack pose,
-            MultiBufferSource buffers) {
+    /** It is the colour of the sea around the ship, not of wherever Sable keeps the ship's blocks. */
+    private static int waterColor(BilgePumpBlockEntity pump) {
         BlockPos origin = pump.getBlockPos();
-        // It is the colour of the sea around the ship, not of wherever Sable keeps the ship's blocks.
         SubLevel ship = Sable.HELPER.getContaining(pump);
         BlockPos sea = ship == null ? origin
                 : BlockPos.containing(ship.logicalPose().transformPosition(origin.getCenter()));
-        int color = FastColor.ARGB32.opaque(BiomeColors.getAverageWaterColor(pump.getLevel(), sea));
+        return FastColor.ARGB32.opaque(BiomeColors.getAverageWaterColor(pump.getLevel(), sea));
+    }
+
+    /** @param twice whether to draw the back of it separately */
+    private static void renderQuad(BilgePumpBlockEntity pump, BlockPos block, boolean flowing, double[] corners,
+            int color, PoseStack pose, VertexConsumer buffer, boolean twice) {
+        IClientFluidTypeExtensions water = IClientFluidTypeExtensions.of(Fluids.WATER);
+        TextureAtlasSprite sprite = Minecraft.getInstance().getTextureAtlas(InventoryMenu.BLOCK_ATLAS)
+                .apply(flowing ? water.getFlowingTexture() : water.getStillTexture());
+        // Flowing water's texture covers two blocks each way.
+        float size = flowing ? 0.5f : 1;
+        int light = LevelRenderer.getLightColor(pump.getLevel(), block);
+        BlockPos from = block.subtract(pump.getBlockPos());
+        // Lit like the top of the water, so that they look like one.
+        Vector3f normal = pose.last().transformNormal(0, 1, 0, new Vector3f());
+        Vector3f at = new Vector3f();
+        for (int vertex = 0; vertex < (twice ? 8 : 4); vertex++) {
+            int i = 5 * (vertex < 4 ? vertex : 7 - vertex);
+            pose.last().pose().transformPosition(from.getX() + (float) corners[i], from.getY() + (float) corners[i + 1],
+                    from.getZ() + (float) corners[i + 2], at);
+            buffer.addVertex(at.x, at.y, at.z, color, sprite.getU((float) corners[i + 3] * size),
+                    sprite.getV((float) corners[i + 4] * size), OverlayTexture.NO_OVERLAY, light,
+                    normal.x, normal.y, normal.z);
+        }
+    }
+
+    private static void renderWater(BilgePumpBlockEntity pump, ShownPocket pocket, float height, int color,
+            PoseStack pose, VertexConsumer buffer, boolean twice) {
+        BlockPos origin = pump.getBlockPos();
         TextureAtlasSprite still = Minecraft.getInstance().getTextureAtlas(InventoryMenu.BLOCK_ATLAS)
                 .apply(IClientFluidTypeExtensions.of(Fluids.WATER).getStillTexture());
-        // Sable only hides the sea from a hull where it is drawn with the world's own water, which this isn't.
-        VertexConsumer buffer = buffers.getBuffer(RenderType.entityTranslucent(InventoryMenu.BLOCK_ATLAS));
-
         Direction up = pocket.up();
         boolean upright = up.getAxisDirection() == Direction.AxisDirection.POSITIVE;
         float rise = upright ? height : 1 - height;
@@ -92,7 +136,8 @@ public class BilgePumpRenderer extends SmartBlockEntityRenderer<BilgePumpBlockEn
             BlockPos pos = blocks.get(block);
             pose.last().pose().transformPosition(pos.getX() - origin.getX(), pos.getY() - origin.getY(),
                     pos.getZ() - origin.getZ(), at);
-            for (int i = 0; i < 4; i++) {
+            for (int vertex = 0; vertex < (twice ? 8 : 4); vertex++) {
+                int i = vertex < 4 ? vertex : 7 - vertex;
                 buffer.addVertex(at.x + corners[i].x, at.y + corners[i].y, at.z + corners[i].z, color, u[i], v[i],
                         OverlayTexture.NO_OVERLAY, light[block], normal.x, normal.y, normal.z);
             }

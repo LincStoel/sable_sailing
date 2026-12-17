@@ -3,6 +3,7 @@ package com.lincstoel.sablesailing.hull;
 import com.lincstoel.sablesailing.SailingConfig;
 import com.lincstoel.sablesailing.SailingRegistry;
 import com.simibubi.create.content.kinetics.base.KineticBlockEntity;
+import com.simibubi.create.foundation.blockEntity.behaviour.BlockEntityBehaviour;
 import com.simibubi.create.foundation.utility.CreateLang;
 import dev.ryanhcode.sable.Sable;
 import dev.ryanhcode.sable.api.block.BlockEntitySubLevelActor;
@@ -11,6 +12,7 @@ import dev.ryanhcode.sable.sublevel.ServerSubLevel;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.util.stream.Stream;
 import net.createmod.catnip.lang.LangBuilder;
 import net.createmod.catnip.lang.LangNumberFormat;
 import net.minecraft.ChatFormatting;
@@ -26,6 +28,7 @@ import net.minecraft.network.protocol.game.ClientboundBlockEntityDataPacket;
 import net.minecraft.util.Mth;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
+import net.neoforged.neoforge.fluids.capability.IFluidHandler;
 import org.jetbrains.annotations.Nullable;
 
 public class BilgePumpBlockEntity extends KineticBlockEntity implements BlockEntitySubLevelActor {
@@ -54,18 +57,45 @@ public class BilgePumpBlockEntity extends KineticBlockEntity implements BlockEnt
     private int water;
     /** How fast that is rising, in blocks per second. */
     private float flow;
+    /** Whether the pump is turning and has water to draw. */
+    private boolean draining;
+    private BilgeOutlet outlet;
 
     /** The pockets as players see them. Only the ship's leading pump has any. */
     private List<ShownPocket> shown = new ArrayList<>();
     /** Which shape those are, as numbered by the server. */
     private int shownShape = -1;
+    private final DryMask mask = new DryMask();
 
     public BilgePumpBlockEntity(BlockPos pos, BlockState state) {
         super(SailingRegistry.BILGE_PUMP_BE.get(), pos, state);
         setLazyTickRate(5);
     }
 
+    @Override
+    public void addBehaviours(List<BlockEntityBehaviour> behaviours) {
+        super.addBehaviours(behaviours);
+        outlet = new BilgeOutlet(this);
+        behaviours.add(outlet);
+    }
+
+    public IFluidHandler water() {
+        return outlet.water();
+    }
+
+    boolean isDraining() {
+        return draining;
+    }
+
     // On the server
+
+    @Override
+    public void onSpeedChanged(float previousSpeed) {
+        super.onSpeedChanged(previousSpeed);
+        if (Math.abs(previousSpeed) != Math.abs(getSpeed())) {
+            outlet.onSpeedChanged();
+        }
+    }
 
     @Override
     public void sable$tick(ServerSubLevel ship) {
@@ -80,7 +110,9 @@ public class BilgePumpBlockEntity extends KineticBlockEntity implements BlockEnt
             shapeUnsent = true;
             shapeSentAt = -1;
         }
-        if (hull.revision() != sentRevision || hull.status() != status || lead != wasLead) {
+        boolean drainingNow = getSpeed() != 0 && hull.isDraining();
+        if (hull.revision() != sentRevision || hull.status() != status || lead != wasLead || drainingNow != draining) {
+            draining = drainingNow;
             sentRevision = hull.revision();
             status = hull.status();
             wasLead = lead;
@@ -107,6 +139,7 @@ public class BilgePumpBlockEntity extends KineticBlockEntity implements BlockEnt
             hull = null;
             if (status != ShipHull.Status.NOT_ON_SHIP) {
                 status = ShipHull.Status.NOT_ON_SHIP;
+                draining = false;
                 sentRevision = -1;
                 notifyUpdate();
             }
@@ -178,23 +211,30 @@ public class BilgePumpBlockEntity extends KineticBlockEntity implements BlockEnt
 
     private void show(List<AirPocket> pockets) {
         List<ShownPocket> before = new ArrayList<>(shown);
+        List<ShownPocket> seen = before.stream().flatMap(old -> old.parts().stream()).toList();
         shown = new ArrayList<>();
+        boolean changed = false;
         for (AirPocket pocket : pockets) {
             ShownPocket same = before.stream().filter(old -> old.pocket().isSameSpace(pocket)).findFirst().orElse(null);
             if (same == null) {
                 same = new ShownPocket(pocket);
                 if (level != null) {
-                    // Before the old ones go, or the sea would show for a moment.
+                    same.follow(seen);
+                    // Now rather than in the next tick, or the sea would show for a moment.
                     same.place(level);
                 }
                 shown.add(same);
+                changed = true;
             } else {
                 before.remove(same);
                 same.pocket().update(pocket);
                 shown.add(same);
             }
         }
-        before.forEach(old -> old.remove(level));
+        List<ShownPocket> left = shown.stream().flatMap(pocket -> pocket.parts().stream()).toList();
+        // Including those that were still being shown as their parts, as there is water to be felt in them too.
+        Stream.concat(before.stream(), seen.stream()).filter(old -> !left.contains(old)).forEach(old -> old.remove(level));
+        mask.update(shown, changed || !before.isEmpty());
         invalidateRenderBoundingBox();
     }
 
@@ -209,15 +249,23 @@ public class BilgePumpBlockEntity extends KineticBlockEntity implements BlockEnt
     public void tick() {
         super.tick();
         if (level.isClientSide) {
-            shown.forEach(pocket -> pocket.tick(level));
+            boolean changed = false;
+            for (ShownPocket pocket : shown) {
+                changed |= pocket.tick(level);
+            }
+            mask.update(shown, changed);
         }
     }
 
     @Override
     public void invalidate() {
         super.invalidate();
-        shown.forEach(pocket -> pocket.remove(level));
+        shown.forEach(pocket -> {
+            pocket.parts().forEach(part -> part.remove(level));
+            pocket.remove(level);
+        });
         shown = new ArrayList<>();
+        mask.remove();
     }
 
     /** The water can be anywhere in the ship. */
@@ -282,6 +330,7 @@ public class BilgePumpBlockEntity extends KineticBlockEntity implements BlockEnt
             tag.putInt("Air", air);
             tag.putInt("Water", water);
             tag.putFloat("Flow", flow);
+            tag.putBoolean("Draining", draining);
             tag.putInt("Shape", hull == null ? -1 : hull.shape());
             if (waterOnly) {
                 ListTag waters = new ListTag();
@@ -321,6 +370,7 @@ public class BilgePumpBlockEntity extends KineticBlockEntity implements BlockEnt
             air = tag.getInt("Air");
             water = tag.getInt("Water");
             flow = tag.getFloat("Flow");
+            draining = tag.getBoolean("Draining");
             if (!tag.contains("Waters")) {
                 shownShape = tag.getInt("Shape");
                 show(readPockets(pockets, worldPosition));

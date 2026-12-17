@@ -1,4 +1,4 @@
-package com.lincstoel.sablesailing.mixin.sodium;
+package com.lincstoel.sablesailing.mixin;
 
 import dev.ryanhcode.sable.render.region.SimpleCulledRenderRegion;
 import dev.ryanhcode.sable.render.water_occlusion.WaterOcclusionRenderer;

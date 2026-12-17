@@ -55,9 +55,10 @@ public final class SailingConfig {
                 .defineInRange("floodRate", 2.0, 0.0, 1000.0);
         PUMP_RATE = builder.comment("How many blocks of water a Bilge Pump draws each second at 256 RPM.")
                 .defineInRange("pumpRate", 32.0, 0.0, 10000.0);
-        // Any larger, and telling players the shape of a hull could take more than fits in a packet.
+        // Players are told the shape of a hull along with the chunk its pump is in, and are disconnected if a block there has
+        // more than 2 MiB to say. At this size, a single hold as large as the ship takes about half of that.
         MAX_SHIP_SIZE = builder.comment("The largest ship that can hold air, in blocks of the box around it, masts and all.")
-                .defineInRange("maxShipSize", 4_000_000, 1000, 16_000_000);
+                .defineInRange("maxShipSize", 4_000_000, 1000, 4_000_000);
         builder.pop();
         SPEC = builder.build();
 

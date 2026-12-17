@@ -5,6 +5,7 @@
     "casing_side": "create:block/andesite_casing_short",
     "copper": "create:block/copper_underside",
     "pump": "create:block/pump",
+    "pipe": "create:block/pipes",
     "particle": "create:block/copper_underside"
   },
   "elements": [
@@ -255,60 +256,60 @@
     },
     {
       "from": [
-        5,
+        4,
         13,
-        5
+        4
       ],
       "to": [
-        11,
+        12,
         16,
-        11
+        12
       ],
       "faces": {
         "north": {
           "uv": [
+            4,
             0,
-            0,
-            6,
+            8,
             1.5
           ],
-          "texture": "#pump"
+          "texture": "#pipe"
         },
         "south": {
           "uv": [
+            4,
             0,
-            0,
-            6,
+            8,
             1.5
           ],
-          "texture": "#pump"
+          "texture": "#pipe"
         },
         "west": {
           "uv": [
+            4,
             0,
-            0,
-            6,
+            8,
             1.5
           ],
-          "texture": "#pump"
+          "texture": "#pipe"
         },
         "east": {
           "uv": [
+            4,
             0,
-            0,
-            6,
+            8,
             1.5
           ],
-          "texture": "#pump"
+          "texture": "#pipe"
         },
         "up": {
           "uv": [
-            0,
-            0,
-            6,
-            6
+            11.5,
+            11.5,
+            15.5,
+            15.5
           ],
-          "texture": "#pump"
+          "texture": "#pipe"
         }
       }
     }

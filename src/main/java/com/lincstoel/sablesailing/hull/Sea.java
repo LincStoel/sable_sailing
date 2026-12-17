@@ -6,9 +6,9 @@ import it.unimi.dsi.fastutil.ints.IntList;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.SectionPos;
-import net.minecraft.server.level.ServerLevel;
 import net.minecraft.tags.FluidTags;
 import net.minecraft.util.Mth;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.material.FlowingFluid;
 import net.minecraft.world.level.material.FluidState;
@@ -20,14 +20,14 @@ final class Sea {
     /** The height of the sea around a ship is usually looked up once for every square of this many columns. */
     static final int TILE = 4;
 
-    private final ServerLevel level;
+    private final Level level;
     private final BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
     @Nullable
     private LevelChunk chunk;
     private int chunkX = Integer.MIN_VALUE;
     private int chunkZ;
 
-    Sea(ServerLevel level) {
+    Sea(Level level) {
         this.level = level;
     }
 
@@ -90,6 +90,11 @@ final class Sea {
         return height(Mth.floor(middle.x), Mth.floor(middle.z), middle.y - reach, middle.y + reach);
     }
 
+    /** The surface of the sea within a block of a point, or higher up if it is well under. Negative infinity if there is none. */
+    double heightNear(Vector3d point) {
+        return height(Mth.floor(point.x), Mth.floor(point.z), point.y - 1, point.y + 1);
+    }
+
     /** Whether a point is under water of any kind, streams included. */
     boolean covers(Vector3d point) {
         int y = Mth.floor(point.y);
@@ -112,7 +117,7 @@ final class Sea {
         private final double[] levels;
 
         /** @param tile how many columns each way to look up the height of the sea for at once */
-        Around(ServerLevel level, Pose3dc pose, CellBox box, int tile) {
+        Around(Level level, Pose3dc pose, CellBox box, int tile) {
             this.pose = new Pose3d(pose);
             this.box = box;
             this.tile = tile;

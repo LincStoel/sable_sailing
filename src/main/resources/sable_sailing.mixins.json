@@ -4,11 +4,17 @@
   "package": "com.lincstoel.sablesailing.mixin",
   "compatibilityLevel": "JAVA_21",
   "mixins": [
-    "LevelChunkMixin"
+    "EntityMixin",
+    "LevelChunkMixin",
+    "PlayerMixin",
+    "ServerGamePacketListenerImplMixin"
   ],
   "client": [
+    "CameraMixin",
     "FogRendererMixin",
-    "ShipRendererMixin"
+    "LocalPlayerMixin",
+    "ShipRendererMixin",
+    "WaterOcclusionRendererAccessor"
   ],
   "injectors": {
     "defaultRequire": 1

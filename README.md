@@ -20,7 +20,9 @@ A furled sail becomes one long roll on the edge the winch is on, from one end of
 
 - An open hull holds air up to its rim, or up to the lowest gap in its side. A sealed hold is dry all the way up. Bulkheads make separate compartments.
 - Water comes in wherever an opening is under the sea: a hole, an open door, or the rim of a ship that has rolled too far. It comes in gradually, and the ship settles as it fills. A sealed hold stays dry even upside down.
+- The water in a flooded hold is like any other: you can swim in it, it slows you down, things float in it, and you can drown in it.
 - Turn the pump to drain the ship. It keeps up with small leaks, and dries the ship out once the holes are patched or above the water. Faster is better, and so are more pumps.
+- Put a fluid pipe or tank on top of the pump to catch the water. While there is any to pump out, it gives as much as a Mechanical Pump at the same speed. With nothing on top, the water splashes out and is gone.
 - Look at the pump while wearing Engineer's Goggles to see how much air is in the hull, how flooded it is, and how fast that is changing.
 
 ### For modpacks and servers

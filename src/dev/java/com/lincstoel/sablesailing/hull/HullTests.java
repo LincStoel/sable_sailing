@@ -14,6 +14,7 @@ import com.lincstoel.sablesailing.sail.SailTests.Ship;
 import com.simibubi.create.AllBlocks;
 import com.simibubi.create.content.kinetics.fan.AirCurrent;
 import com.simibubi.create.content.kinetics.motor.CreativeMotorBlock;
+import dev.ryanhcode.sable.Sable;
 import dev.ryanhcode.sable.api.physics.handle.RigidBodyHandle;
 import dev.ryanhcode.sable.companion.math.Pose3d;
 import dev.ryanhcode.sable.sublevel.ServerSubLevel;
@@ -36,6 +37,12 @@ import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.Tag;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.level.GameType;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.DoorBlock;
@@ -44,6 +51,8 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
 import net.minecraft.world.phys.Vec3;
+import net.neoforged.neoforge.capabilities.Capabilities;
+import net.neoforged.neoforge.common.NeoForgeMod;
 import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 import org.joml.Quaterniond;
@@ -426,7 +435,7 @@ public final class HullTests {
             space.set(1 + i % 3, 1 + i / 3 % 3, 1 + i / 9);
         }
         AirPocket pocket = new AirPocket(new HullSurvey.Found(space, new BitSet(), new BitSet(), new int[]{3, 2, 3}, true,
-                new int[0], new IntArrayList()));
+                new IntArrayList()));
         Vec3 surface = Vec3.atLowerCornerOf(helper.absolutePos(new BlockPos(15, 8, 15))).add(0, 8 / 9.0, 0);
         Pose3d pose = new Pose3d();
         for (double depth : new double[]{0.02, 0.5, 3}) {
@@ -504,6 +513,78 @@ public final class HullTests {
         return pump(helper, ship).getUpdatePacket().getTag().toString();
     }
 
+    /** A tank right on top of the pump gets what a Mechanical Pump would give it, but only while there is water to draw. */
+    @GameTest(template = ARENA, batch = "hull_tank", timeoutTicks = 600)
+    public static void drainedWaterGoesIntoTank(GameTestHelper helper) {
+        buildPumpedHull(helper, 64);
+        BlockPos tank = PUMP.above();
+        helper.setBlock(tank, AllBlocks.FLUID_TANK.getDefaultState());
+        Ship[] ship = new Ship[1];
+        int[] before = new int[1];
+        helper.startSequence().thenExecuteAfter(2, () -> ship[0] = launchHull(helper)).thenExecuteAfter(100, () -> {
+            require(helper, stored(helper, ship[0], tank) == 0, "There was no water in the ship to pump");
+            set(helper, ship[0], KEEL, Blocks.AIR.defaultBlockState());
+        }).thenExecuteAfter(40, () -> before[0] = stored(helper, ship[0], tank)).thenExecuteAfter(20, () -> {
+            int gained = stored(helper, ship[0], tank) - before[0];
+            require(helper, gained == 20 * 64 / 2, "The tank should get 32 mB a tick, but got " + gained + " in 20");
+            set(helper, ship[0], KEEL, STONE);
+        }).thenExecuteAfter(40, () -> before[0] = stored(helper, ship[0], tank)).thenExecuteAfter(20, () ->
+                require(helper, stored(helper, ship[0], tank) == before[0], "The ship is dry again")).thenSucceed();
+    }
+
+    /** The same through pipes, which lose their pressure whenever something about them changes. */
+    @GameTest(template = ARENA, batch = "hull_pipes", timeoutTicks = 900)
+    public static void drainedWaterGoesAlongPipes(GameTestHelper helper) {
+        buildPumpedHull(helper, 64);
+        BlockPos pipe = PUMP.above();
+        BlockPos tank = pipe.east(2);
+        helper.setBlock(tank, AllBlocks.FLUID_TANK.getDefaultState());
+        for (BlockPos pos : new BlockPos[]{pipe, pipe.east(), pipe}) {
+            helper.setBlock(pos, pipeAt(helper.getLevel(), helper.absolutePos(pos)));
+        }
+        require(helper, helper.getBlockState(pipe).getValue(BlockStateProperties.DOWN), "The pipe isn't joined to the pump");
+        Ship[] ship = new Ship[1];
+        int[] before = new int[1];
+        helper.startSequence().thenExecuteAfter(2, () -> ship[0] = launchHull(helper)).thenExecuteAfter(100, () -> {
+            require(helper, stored(helper, ship[0], tank) == 0, "There was no water in the ship to pump");
+            // The sea keeps coming in, so there is always something to pump.
+            BlockPos.betweenClosed(KEEL, KEEL.east()).forEach(pos ->
+                    set(helper, ship[0], pos, Blocks.AIR.defaultBlockState()));
+        }).thenExecuteAfter(60, () -> before[0] = stored(helper, ship[0], tank)).thenExecuteAfter(20, () -> {
+            requireGain(helper, stored(helper, ship[0], tank) - before[0], 20 * 64 / 2);
+            set(helper, ship[0], pipe, Blocks.AIR.defaultBlockState());
+        }).thenExecuteAfter(20, () -> before[0] = stored(helper, ship[0], tank)).thenExecuteAfter(20, () -> {
+            requireGain(helper, stored(helper, ship[0], tank) - before[0], 0);
+            BlockPos at = ship[0].at(helper, pipe);
+            helper.getLevel().setBlockAndUpdate(at, pipeAt(helper.getLevel(), at));
+        }).thenExecuteAfter(60, () -> before[0] = stored(helper, ship[0], tank)).thenExecuteAfter(20, () -> {
+            requireGain(helper, stored(helper, ship[0], tank) - before[0], 20 * 64 / 2);
+            drive(helper.getLevel(), ship[0].at(helper, MOTOR), 32);
+        }).thenExecuteAfter(60, () -> before[0] = stored(helper, ship[0], tank)).thenExecuteAfter(20, () ->
+                requireGain(helper, stored(helper, ship[0], tank) - before[0], 20 * 32 / 2)).thenSucceed();
+    }
+
+    private static void buildPumpedHull(GameTestHelper helper, int speed) {
+        buildHull(helper, true);
+        helper.setBlock(MOTOR, AllBlocks.CREATIVE_MOTOR.getDefaultState()
+                .setValue(CreativeMotorBlock.FACING, Direction.EAST));
+        drive(helper.getLevel(), helper.absolutePos(MOTOR), speed);
+    }
+
+    private static BlockState pipeAt(Level level, BlockPos pos) {
+        return AllBlocks.FLUID_PIPE.get().updateBlockState(AllBlocks.FLUID_PIPE.getDefaultState(), Direction.UP, null,
+                level, pos);
+    }
+
+    private static int stored(GameTestHelper helper, Ship ship, BlockPos tank) {
+        return helper.getLevel().getCapability(Capabilities.FluidHandler.BLOCK, ship.at(helper, tank), null)
+                .getFluidInTank(0).getAmount();
+    }
+
+    private static void requireGain(GameTestHelper helper, int gained, int expected) {
+        require(helper, gained == expected, "The tank should have got " + expected + " mB, but got " + gained);
+    }
+
     /** Doors change without telling their neighbours, and an open one in the side of a ship is a hole. */
     @GameTest(template = ARENA, batch = "hull_door", timeoutTicks = 600)
     public static void openDoorLetsWaterIn(GameTestHelper helper) {
@@ -542,6 +623,260 @@ public final class HullTests {
             set(helper, ship[0], KEEL, shut.setValue(BlockStateProperties.OPEN, true));
         }).thenExecuteAfter(100, () ->
                 require(helper, water(helper, ship[0]) > 5, "An open hatch should let water in")).thenSucceed();
+    }
+
+    /** Water that has got in below deck stays there, whether the hatch in the deck is open or shut. */
+    @GameTest(template = ARENA, batch = "hull_below_deck", timeoutTicks = 1200)
+    public static void shutHatchKeepsWaterBelowDeck(GameTestHelper helper) {
+        buildHull(helper, true);
+        fill(helper, LOW.offset(1, 3, 1), HIGH.offset(-1, -1, -1), Blocks.OAK_PLANKS.defaultBlockState());
+        BlockPos hatch = HOLD.above(2);
+        BlockState shut = Blocks.OAK_TRAPDOOR.defaultBlockState();
+        BlockState open = shut.setValue(BlockStateProperties.OPEN, true);
+        helper.setBlock(hatch, open);
+        superGlue(helper, LOW, HIGH);
+        Ship[] ship = new Ship[1];
+        double[] before = new double[1];
+        helper.startSequence().thenExecuteAfter(2, () -> ship[0] = launchHull(helper))
+                .thenExecuteAfter(100, () -> set(helper, ship[0], KEEL, Blocks.AIR.defaultBlockState()))
+                .thenExecuteAfter(200, () -> set(helper, ship[0], KEEL, STONE))
+                .thenExecuteAfter(40, () -> {
+                    log("Hatch open", helper, ship[0]);
+                    require(helper, waters(helper, ship[0]).size() == 1, "An open hatch should make it all one space");
+                    before[0] = waters(helper, ship[0]).getFirst();
+                    require(helper, before[0] > 5, "Should have taken on water");
+                    set(helper, ship[0], hatch, shut);
+                })
+                .thenExecuteAfter(40, () -> {
+                    log("Hatch shut", helper, ship[0]);
+                    List<Double> waters = waters(helper, ship[0]);
+                    require(helper, waters.size() == 2, "A shut hatch should make two holds");
+                    require(helper, waters.getFirst() == 0, "There is " + waters.getFirst() + " on deck");
+                    require(helper, Math.abs(waters.getLast() - before[0]) < 0.01,
+                            "There was " + before[0] + " below deck, and now " + waters.getLast());
+                    set(helper, ship[0], hatch, open);
+                })
+                .thenExecuteAfter(40, () -> {
+                    List<Double> waters = waters(helper, ship[0]);
+                    require(helper, waters.size() == 1 && Math.abs(waters.getFirst() - before[0]) < 0.01,
+                            "There was " + before[0] + ", and now " + waters);
+                }).thenSucceed();
+    }
+
+    /** A door between a hold that is taking on water and a dry one lets it through, but only while it is open. */
+    @GameTest(template = ARENA, batch = "hull_inner_door", timeoutTicks = 1200)
+    public static void innerDoorLetsFloodThroughWhileOpen(GameTestHelper helper) {
+        buildHull(helper, true);
+        BlockPos wall = LOW.offset(6, 1, 1);
+        fill(helper, wall, wall.offset(0, 3, 6), STONE);
+        buildDeck(helper);
+        BlockPos door = wall.offset(0, 0, 3);
+        BlockPos hole = LOW.offset(8, 0, 4);
+        superGlue(helper, LOW, HIGH);
+        Ship[] ship = new Ship[1];
+        double[] before = new double[1];
+        helper.startSequence().thenExecuteAfter(2, () -> ship[0] = launchHull(helper))
+                .thenExecuteAfter(100, () -> set(helper, ship[0], hole, Blocks.AIR.defaultBlockState()))
+                .thenExecuteAfter(100, () -> {
+                    log("Inner door shut", helper, ship[0]);
+                    List<Double> waters = waters(helper, ship[0]);
+                    require(helper, waters.size() == 2 && waters.getFirst() == 0 && waters.getLast() > 3,
+                            "Only the holed one should have taken on water: " + waters);
+                    set(helper, ship[0], door, Blocks.AIR.defaultBlockState());
+                })
+                .thenExecuteAfter(20, () -> {
+                    log("Inner door open", helper, ship[0]);
+                    require(helper, waters(helper, ship[0]).size() == 1, "It should all be one: " + waters(helper, ship[0]));
+                    set(helper, ship[0], door, STONE);
+                })
+                .thenExecuteAfter(20, () -> {
+                    List<Double> waters = waters(helper, ship[0]);
+                    require(helper, waters.size() == 2 && waters.getFirst() > 1, "Both should have some: " + waters);
+                    before[0] = waters.stream().mapToDouble(Double::doubleValue).sum();
+                })
+                .thenExecuteAfter(60, () -> {
+                    log("Inner door shut again", helper, ship[0]);
+                    List<Double> waters = waters(helper, ship[0]);
+                    double gained = waters.stream().mapToDouble(Double::doubleValue).sum() - before[0];
+                    double expected = SailingConfig.FLOOD_RATE.get() * 3;
+                    require(helper, Math.abs(gained - expected) < 1, "Should take on " + expected + ", not " + gained);
+                }).thenSucceed();
+    }
+
+    /** Feet, eyes and swimming, in water that comes to their knees, over their heads, and not into the next hold at all. */
+    @GameTest(template = ARENA, batch = "hull_swim", timeoutTicks = 600)
+    public static void floodedHoldIsSwumIn(GameTestHelper helper) {
+        buildHull(helper, true);
+        buildDeck(helper);
+        Ship[] ship = new Ship[1];
+        helper.startSequence().thenExecuteAfter(2, () -> ship[0] = launchHull(helper)).thenExecuteAfter(100, () -> {
+            AirPocket pocket = ShipHull.waterAt(helper.getLevel(), inWorld(helper, ship[0], HOLD)) == null
+                    ? hull(helper, ship[0]).pockets().getFirst() : null;
+            require(helper, pocket != null, "The hold should be dry to begin with");
+            Player player = helper.makeMockPlayer(GameType.SURVIVAL);
+            player.setPos(inWorld(helper, ship[0], HOLD).subtract(0, 0.5, 0));
+            player.baseTick();
+            require(helper, !player.isInWater(), "Wet in a dry hold");
+
+            // Half a block, in a layer that Sable takes to be dry.
+            pocket.setWater(0.5 * 63);
+            player.baseTick();
+            require(helper, player.isInWater(), "Dry in water up to the knees");
+            double depth = player.getFluidTypeHeight(NeoForgeMod.WATER_TYPE.value());
+            require(helper, Math.abs(depth - 0.5) < 0.05, "Half a block of water is " + depth + " deep");
+            require(helper, Sable.HELPER.getTrackingSubLevel(player) == ship[0].level(), "The ship would leave them behind");
+            player.setSprinting(true);
+            player.baseTick();
+            require(helper, !player.isSwimming() && !player.isUnderWater(), "Under water that comes to the knees");
+
+            // To the middle of the third layer, so their eyes are in a full one and then in one that isn't.
+            pocket.setWater(2.5 * 63);
+            for (double up : new double[]{0, 0.8}) {
+                player.setSwimming(false);
+                player.setPos(inWorld(helper, ship[0], HOLD).add(0, up - 0.5, 0));
+                for (int i = 0; i < 3; i++) {
+                    player.baseTick();
+                }
+                require(helper, player.isUnderWater(), "Not under water at " + up);
+                require(helper, player.isSwimming(), "Can't swim at " + up);
+            }
+            player.setPos(inWorld(helper, ship[0], HOLD).add(0, 1.5, 0));
+            player.baseTick();
+            player.baseTick();
+            require(helper, player.isSwimming() && !player.isUnderWater(), "Should still swim with their head out");
+            player.setPos(inWorld(helper, ship[0], HOLD).add(0, 2.2, 0));
+            player.baseTick();
+            require(helper, !player.isInWater() && !player.isSwimming(), "Swimming above the water");
+            player.discard();
+        }).thenSucceed();
+    }
+
+    /** The water comes right up to a shut door, but not through it, whichever side of its block the door is on. */
+    @GameTest(template = ARENA, batch = "hull_door_water", timeoutTicks = 600)
+    public static void waterReachesShutDoor(GameTestHelper helper) {
+        buildHull(helper, true);
+        buildDeck(helper);
+        BlockPos doorway = HOLD.east();
+        BlockPos.betweenClosed(new BlockPos(doorway.getX(), LOW.getY() + 1, LOW.getZ() + 1),
+                new BlockPos(doorway.getX(), HIGH.getY() - 1, HIGH.getZ() - 1)).forEach(pos -> helper.setBlock(pos, STONE));
+        // Shut, it is along the west side of its block.
+        BlockState door = Blocks.IRON_DOOR.defaultBlockState().setValue(DoorBlock.FACING, Direction.EAST);
+        helper.getLevel().setBlock(helper.absolutePos(doorway), door, Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE);
+        helper.getLevel().setBlock(helper.absolutePos(doorway.above()), door.setValue(DoorBlock.HALF, DoubleBlockHalf.UPPER),
+                Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE);
+        Ship[] ship = new Ship[1];
+        helper.startSequence().thenExecuteAfter(2, () -> ship[0] = launchHull(helper)).thenExecuteAfter(100, () -> {
+            List<AirPocket> pockets = hull(helper, ship[0]).pockets();
+            require(helper, pockets.size() == 2, "The door should make two holds, not " + pockets.size());
+            Vec3 before = inWorld(helper, ship[0], doorway);
+            for (AirPocket pocket : pockets) {
+                BlockPos east = ship[0].at(helper, doorway.east());
+                boolean inFront = pocket.space().get(east.getX(), east.getY(), east.getZ());
+                pockets.forEach(other -> other.setWater(0));
+                pocket.setWater(pocket.waterUpTo(1.8));
+                HullWater water = ShipHull.waterAt(helper.getLevel(), before);
+                require(helper, inFront == (water != null), inFront ? "Dry in front of the door" : "Wet behind the door");
+                require(helper, water == null || Math.abs(water.depth() - 0.3) < 0.05, "Not as deep as the rest: " + water);
+            }
+        }).thenSucceed();
+    }
+
+    /** The room above the slabs of a floor isn't part of the hold, but the first bit of water in there fills it up. */
+    @GameTest(template = ARENA, batch = "hull_slab_water", timeoutTicks = 600)
+    public static void waterReachesSlabFloor(GameTestHelper helper) {
+        buildHull(helper, true);
+        buildDeck(helper);
+        fill(helper, KEEL.offset(-1, 0, -1), KEEL.offset(1, 0, 1), Blocks.STONE_BRICK_SLAB.defaultBlockState());
+        Ship[] ship = new Ship[1];
+        helper.startSequence().thenExecuteAfter(2, () -> ship[0] = launchHull(helper)).thenExecuteAfter(100, () -> {
+            AirPocket pocket = hull(helper, ship[0]).pockets().getFirst();
+            Player player = helper.makeMockPlayer(GameType.SURVIVAL);
+            player.setPos(inWorld(helper, ship[0], KEEL));
+            player.baseTick();
+            require(helper, pocket.water() == 0 && !player.isInWater(), "Wet on a dry floor");
+            pocket.setWater(pocket.waterUpTo(1.1));
+            player.baseTick();
+            double depth = player.getFluidTypeHeight(NeoForgeMod.WATER_TYPE.value());
+            require(helper, Math.abs(depth - 0.6) < 0.05, "The water on the slabs is " + depth + " deep");
+            require(helper, ShipHull.waterAt(helper.getLevel(), inWorld(helper, ship[0], KEEL).subtract(0, 0.3, 0)) == null,
+                    "Water inside a slab");
+            player.discard();
+        }).thenSucceed();
+    }
+
+    /** Things drift up to the top of the water, which is nowhere near the top of the sea around the ship. */
+    @GameTest(template = ARENA, batch = "hull_float", timeoutTicks = 600)
+    public static void thingsFloatInFloodedHold(GameTestHelper helper) {
+        buildHull(helper, true);
+        buildDeck(helper);
+        Ship[] ship = new Ship[1];
+        ItemEntity[] item = new ItemEntity[1];
+        helper.startSequence().thenExecuteAfter(2, () -> ship[0] = launchHull(helper)).thenExecuteAfter(100, () -> {
+            hull(helper, ship[0]).pockets().getFirst().setWater(1.5 * 63);
+            Vec3 at = inWorld(helper, ship[0], HOLD);
+            item[0] = new ItemEntity(helper.getLevel(), at.x, at.y, at.z, new ItemStack(Items.STICK), 0, 0, 0);
+            helper.getLevel().addFreshEntity(item[0]);
+        }).thenExecuteAfter(150, () -> {
+            double height = item[0].getY() - inWorld(helper, ship[0], HOLD).y + 0.5;
+            SableSailing.LOGGER.info("The stick floats {} above the floor", height);
+            require(helper, height > 1.1 && height < 1.7, "The stick is " + height + " above the floor");
+        }).thenSucceed();
+    }
+
+    private static ShipHull hull(GameTestHelper helper, Ship ship) {
+        return ShipHull.tick(ship.level(), pump(helper, ship));
+    }
+
+    /** To players it takes water a moment to run through a door that has been opened, but then it is where the server says. */
+    @GameTest(template = ARENA, batch = "hull_flow")
+    public static void waterIsShownRunningThroughDoor(GameTestHelper helper) {
+        CellBox left = new CellBox(0, 0, 0, 5, 5, 5);
+        CellBox right = new CellBox(4, 0, 0, 5, 5, 5);
+        CellBox both = new CellBox(0, 0, 0, 9, 5, 5);
+        for (int i = 0; i < 27; i++) {
+            left.set(1 + i % 3, 1 + i / 3 % 3, 1 + i / 9);
+            right.set(5 + i % 3, 1 + i / 3 % 3, 1 + i / 9);
+        }
+        both.add(left);
+        both.add(right);
+        both.set(4, 1, 2);
+        both.set(4, 2, 2);
+        AirPocket flooded = pocketOf(left);
+        flooded.setWater(18);
+        AirPocket whole = pocketOf(both);
+        whole.setWater(18);
+        ShownPocket from = new ShownPocket(flooded);
+        ShownPocket to = new ShownPocket(pocketOf(right));
+        WaterFlow flow = WaterFlow.into(whole, List.of(from, to));
+        int ticks = 0;
+        boolean done = false;
+        while (!done) {
+            done = flow.tick();
+            List<double[]> quads = new ArrayList<>();
+            flow.draw(1, (block, flowing, corners) -> quads.add(corners));
+            require(helper, quads.size() == 1, "The doorway should have one sheet of water, not " + quads.size());
+            for (int i = 0; i < 20; i += 5) {
+                double height = quads.getFirst()[i + 1];
+                double expected = quads.getFirst()[i] == 0 ? from.surfaceY(1) - 1 : Math.max(to.surfaceY(1) - 1, 0);
+                require(helper, Math.abs(height - expected) < 1e-6,
+                        "The water in the doorway is at " + height + " next to water at " + expected);
+            }
+            require(helper, ticks++ < 200, "The water never finds its level");
+        }
+        SableSailing.LOGGER.info("The water took {} ticks to find its level", ticks);
+        require(helper, ticks > 20, "That took only " + ticks + " ticks");
+        require(helper, Math.abs(from.surfaceY(1) - to.surfaceY(1)) < 0.07, "It isn't level");
+        helper.succeed();
+    }
+
+    private static AirPocket pocketOf(CellBox space) {
+        return new AirPocket(new HullSurvey.Found(space, new BitSet(), new BitSet(), new int[0], false, new IntArrayList()));
+    }
+
+    /** How much water there is in each of a ship's pockets, from least to most. */
+    private static List<Double> waters(GameTestHelper helper, Ship ship) {
+        return shown(helper, ship).getList("Pockets", Tag.TAG_COMPOUND).stream()
+                .map(pocket -> ((CompoundTag) pocket).getDouble("Water")).sorted().toList();
     }
 
     /** In the side of a ship it is the other way round: a trapdoor that stands upright covers the hole. */

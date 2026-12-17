@@ -1,6 +1,5 @@
 package com.lincstoel.sablesailing.hull;
 
-import com.lincstoel.sablesailing.SailingConfig;
 import dev.ryanhcode.sable.sublevel.water_occlusion.WaterOcclusionContainer;
 import dev.ryanhcode.sable.sublevel.water_occlusion.WaterOcclusionRegion;
 import dev.ryanhcode.sable.util.BoundedBitVolume3i;
@@ -12,7 +11,7 @@ import org.jetbrains.annotations.Nullable;
 
 /**
  * Has Sable keep the sea out of the dry part of an air pocket. On the server that lets people walk about in it instead of
- * swimming, and on the client it also hides the water.
+ * swimming. Hiding the water as well is up to {@link DryMask}.
  */
 final class DryRegion {
     private final AirPocket pocket;
@@ -20,35 +19,43 @@ final class DryRegion {
     private WaterOcclusionRegion region;
     private int floodedLayers = -1;
     private Direction up;
-    /** Whether the sea is hidden from it. Only ever so on clients. */
-    private boolean drawn;
 
     DryRegion(AirPocket pocket) {
         this.pocket = pocket;
     }
 
-    /** Makes a new region if the water inside has covered or uncovered a layer since the last one. */
-    void update(Level level, double water) {
+    /**
+     * Makes a new region if the water inside has covered or uncovered a layer since the last one.
+     *
+     * @return whether it had to
+     */
+    boolean update(Level level, double water) {
         int nowFlooded = (int) pocket.waterLevel(water);
-        boolean draw = level.isClientSide && SailingConfig.SHOW_HULLS.get();
-        if (nowFlooded == floodedLayers && pocket.up() == up && draw == drawn) {
-            return;
+        if (nowFlooded == floodedLayers && pocket.up() == up) {
+            return false;
         }
         remove(level);
-        drawn = draw;
         floodedLayers = nowFlooded;
         up = pocket.up();
         WaterOcclusionContainer<?> container = WaterOcclusionContainer.getContainer(level);
         BoundedBitVolume3i volume = water >= pocket.size() ? null : pocket.dryVolume(nowFlooded);
         if (container == null || volume == null) {
-            return;
+            return true;
         }
-        if (level.isClientSide && !draw) {
+        if (level.isClientSide) {
             // Sable only looks at it to see who is in the dry. Adding it the usual way would draw it as well.
             region = new WaterOcclusionRegion(volume);
             undrawn(container).add(region);
         } else {
             region = container.addRegion(volume);
+        }
+        return true;
+    }
+
+    /** Adds every block that the sea is being kept out of. */
+    void addBlocks(CellBox blocks) {
+        if (region != null) {
+            pocket.addDryBlocks(floodedLayers, blocks);
         }
     }
 
@@ -65,7 +72,7 @@ final class DryRegion {
     void remove(Level level) {
         WaterOcclusionContainer<?> container = WaterOcclusionContainer.getContainer(level);
         if (container != null && region != null) {
-            if (level.isClientSide && !drawn) {
+            if (level.isClientSide) {
                 undrawn(container).remove(region);
             } else {
                 container.removeRegion(region);

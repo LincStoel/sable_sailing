@@ -3,6 +3,7 @@ package com.lincstoel.sablesailing.hull;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.ints.IntList;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.BitSet;
 import java.util.List;
 import org.jetbrains.annotations.Nullable;
@@ -14,7 +15,8 @@ import org.jetbrains.annotations.Nullable;
  * <p>A hole below the rim of a hull means that {@link HullScan} no longer finds a dry space there, but the air doesn't
  * vanish the moment the hole is made. So a pocket that has lost any of its space to the outside is kept as it was, with
  * the hole as a new opening, until it has flooded or been patched. Only the parts of it that the hull is no longer around
- * go at once, such as those above sides that have been taken down.
+ * go at once, such as those above sides that have been taken down. If a door is opened between it and another pocket, the
+ * two are one from then on, just as if there were no hole.
  */
 final class HullSurvey {
     /**
@@ -30,14 +32,13 @@ final class HullSurvey {
     /**
      * @param space the blocks of air, with at least one block to spare on every side
      * @param fluid those of them that hold a fluid of the ship's own instead of air, in the same box
-     * @param shell blocks around the air that water would show through, such as glass and stairs, in the same box
+     * @param shell blocks around the air that the sea must be kept out of too, in the same box: those it would show through,
+     *     such as glass and stairs, and those that would be just as dry if they were broken, such as in a bulkhead
      * @param openings the middle of each face water could come in by, as x, y and z in half blocks from the box's corner
      * @param breached whether this is an old pocket that the hull no longer keeps dry
-     * @param shared how many blocks it has in common with each of the pockets from before
      * @param fromSea the blocks of it that the sea could get to before
      */
-    record Found(CellBox space, BitSet fluid, BitSet shell, int[] openings, boolean breached, int[] shared,
-            IntList fromSea) {
+    record Found(CellBox space, BitSet fluid, BitSet shell, int[] openings, boolean breached, IntList fromSea) {
     }
 
     /**
@@ -74,23 +75,23 @@ final class HullSurvey {
     private Result survey() {
         List<CellBox> fresh = new ArrayList<>(HullScan.findPockets(hull));
         int[] freshAt = number(fresh);
-        List<CellBox> breached = takeBreached(fresh, freshAt);
+        int[] beforeAt = number(before);
+        List<CellBox> breached = join(takeBreached(fresh, freshAt), freshAt, beforeAt);
         // Not any sooner, or what is left of a hold that has been filled in would look like a part of the outside.
         fresh.removeIf(this::isTooSmall);
 
         List<CellBox> spaces = new ArrayList<>(breached);
         fresh.forEach(space -> spaces.add(roomier(space)));
         int[] spaceAt = number(spaces);
-        int[] beforeAt = number(before);
-        List<Found> found = new ArrayList<>();
-        for (int i = 0; i < spaces.size(); i++) {
-            found.add(describe(spaces.get(i), spaceAt, beforeAt, i < breached.size()));
-        }
         CellBox outside = new CellBox(solid.minX, solid.minY, solid.minZ, solid.sizeX, solid.sizeY, solid.sizeZ);
         for (int cell = 0; cell < freshAt.length; cell++) {
             if (freshAt[cell] == 0 && spaceAt[cell] == 0 && !solid.cells.get(cell)) {
                 outside.cells.set(cell);
             }
+        }
+        List<Found> found = new ArrayList<>();
+        for (int i = 0; i < spaces.size(); i++) {
+            found.add(describe(spaces.get(i), spaceAt, beforeAt, outside, i < breached.size()));
         }
         return new Result(found, outside);
     }
@@ -160,36 +161,25 @@ final class HullSurvey {
         // Number 0 is the outside.
         taken[0] = true;
         List<CellBox> breached = new ArrayList<>();
-        List<CellBox> unsure = new ArrayList<>(before);
+        List<CellBox> unsure = new ArrayList<>();
+        before.forEach(old -> unsure.addAll(piecesOf(old, freshAt)));
         boolean changed = true;
         while (changed) {
             changed = false;
             for (CellBox old : List.copyOf(unsure)) {
-                CellBox left = new CellBox(old.minX, old.minY, old.minZ, old.sizeX, old.sizeY, old.sizeZ);
                 IntArrayList numbers = new IntArrayList();
                 boolean open = false;
                 boolean air = false;
                 for (int cell = old.cells.nextSetBit(0); cell >= 0; cell = old.cells.nextSetBit(cell + 1)) {
-                    int x = old.x(cell);
-                    int y = old.y(cell);
-                    int z = old.z(cell);
-                    // There may be so little of the ship left that this is now beyond the end of it.
-                    if (solid.contains(x, y, z) && !solid.get(x, y, z)) {
-                        int here = solid.index(x, y, z);
-                        int number = freshAt[here];
-                        if (number == 0 && !isInHull(here)) {
-                            continue;
-                        }
-                        left.cells.set(cell);
-                        air |= !hull.fluid.get(here);
-                        numbers.add(number);
-                        open |= taken[number];
-                    }
+                    int here = solid.index(old.x(cell), old.y(cell), old.z(cell));
+                    air |= !hull.fluid.get(here);
+                    numbers.add(freshAt[here]);
+                    open |= taken[freshAt[here]];
                 }
                 if (open) {
                     unsure.remove(old);
                     if (air) {
-                        breached.add(left);
+                        breached.add(old);
                         numbers.forEach(number -> taken[number] = true);
                         changed = true;
                     }
@@ -203,6 +193,53 @@ final class HullSurvey {
             }
         }
         return breached;
+    }
+
+    /** What is left of an old pocket, apart wherever it has been divided, so that shutting a door keeps a flood out. */
+    private List<CellBox> piecesOf(CellBox old, int[] freshAt) {
+        CellBox left = new CellBox(old.minX, old.minY, old.minZ, old.sizeX, old.sizeY, old.sizeZ);
+        BitSet cells = new BitSet();
+        for (int cell = old.cells.nextSetBit(0); cell >= 0; cell = old.cells.nextSetBit(cell + 1)) {
+            int x = old.x(cell);
+            int y = old.y(cell);
+            int z = old.z(cell);
+            // There may be so little of the ship left that this is now beyond the end of it.
+            if (solid.contains(x, y, z) && !solid.get(x, y, z)) {
+                int here = solid.index(x, y, z);
+                if (freshAt[here] != 0 || isInHull(here)) {
+                    left.cells.set(cell);
+                    cells.set(here);
+                }
+            }
+        }
+        List<CellBox> pieces = new ArrayList<>();
+        for (int start = cells.nextSetBit(0); start >= 0; start = cells.nextSetBit(start)) {
+            IntArrayList piece = new IntArrayList();
+            cells.clear(start);
+            piece.add(start);
+            for (int i = 0; i < piece.size(); i++) {
+                int cell = piece.getInt(i);
+                for (int j = 0; j < SIDES.length; j++) {
+                    int x = solid.x(cell) + SIDES[j][0];
+                    int y = solid.y(cell) + SIDES[j][1];
+                    int z = solid.z(cell) + SIDES[j][2];
+                    if (solid.contains(x, y, z) && cells.get(solid.index(x, y, z)) && !hull.isClosed(cell, SIDE_AXES[j])
+                            && !hull.isClosed(solid.index(x, y, z), SIDE_AXES[j])) {
+                        cells.clear(solid.index(x, y, z));
+                        piece.add(solid.index(x, y, z));
+                    }
+                }
+            }
+            if (piece.size() == left.cells.cardinality()) {
+                // Still whole, so it keeps its box, or it would look like a new one.
+                return List.of(left);
+            }
+            CellBox box = boxAround(piece);
+            if (!isTooSmall(box)) {
+                pieces.add(box);
+            }
+        }
+        return pieces;
     }
 
     /**
@@ -238,6 +275,103 @@ final class HullSurvey {
         breached.set(host - 1, whole);
     }
 
+    /**
+     * Puts breached pockets that now lead into each other together, along with any doorways and the like that have been
+     * opened up inside them. Those look like a part of the outside, as the sea could get there through the hole.
+     */
+    private List<CellBox> join(List<CellBox> breached, int[] freshAt, int[] beforeAt) {
+        int[] at = number(breached);
+        int[] hosts = new int[breached.size() + 1];
+        Arrays.setAll(hosts, i -> i);
+        boolean[] changed = new boolean[hosts.length];
+        IntArrayList cells = new IntArrayList();
+        for (int cell = 0; cell < at.length; cell++) {
+            if (at[cell] != 0) {
+                cells.add(cell);
+            }
+        }
+        for (int i = 0; i < cells.size(); i++) {
+            int cell = cells.getInt(i);
+            for (int j = 0; j < SIDES.length; j++) {
+                int x = solid.x(cell) + SIDES[j][0];
+                int y = solid.y(cell) + SIDES[j][1];
+                int z = solid.z(cell) + SIDES[j][2];
+                if (!solid.contains(x, y, z) || hull.isClosed(cell, SIDE_AXES[j])) {
+                    continue;
+                }
+                int next = solid.index(x, y, z);
+                if (at[next] == at[cell] || hull.isClosed(next, SIDE_AXES[j])) {
+                    continue;
+                }
+                int host = find(hosts, at[cell]);
+                if (at[next] != 0) {
+                    int other = find(hosts, at[next]);
+                    if (other != host) {
+                        hosts[other] = host;
+                        changed[host] = true;
+                    }
+                } else if (freshAt[next] == 0 && beforeAt[next] == 0 && !wasOutside(x, y, z) && isInHull(next)
+                        && !isOpenToSea(next, this::wasOutside)) {
+                    at[next] = at[cell];
+                    changed[host] = true;
+                    cells.add(next);
+                }
+            }
+        }
+        // A pocket that was changed may have been put into another since.
+        for (int i = 1; i < hosts.length; i++) {
+            changed[find(hosts, i)] |= changed[i];
+        }
+        IntArrayList[] joined = new IntArrayList[hosts.length];
+        for (int cell : cells) {
+            int host = find(hosts, at[cell]);
+            if (changed[host]) {
+                if (joined[host] == null) {
+                    joined[host] = new IntArrayList();
+                }
+                joined[host].add(cell);
+            }
+        }
+        List<CellBox> result = new ArrayList<>();
+        for (int i = 1; i < hosts.length; i++) {
+            if (hosts[i] == i) {
+                // The others keep the box they had, or they would look like new ones.
+                result.add(joined[i] == null ? breached.get(i - 1) : boxAround(joined[i]));
+            }
+        }
+        return result;
+    }
+
+    private static int find(int[] hosts, int pocket) {
+        while (hosts[pocket] != pocket) {
+            pocket = hosts[pocket];
+        }
+        return pocket;
+    }
+
+    /** These blocks of the ship in a box with a block to spare on every side. */
+    private CellBox boxAround(IntList cells) {
+        int minX = Integer.MAX_VALUE;
+        int minY = Integer.MAX_VALUE;
+        int minZ = Integer.MAX_VALUE;
+        int maxX = Integer.MIN_VALUE;
+        int maxY = Integer.MIN_VALUE;
+        int maxZ = Integer.MIN_VALUE;
+        for (int cell : cells) {
+            minX = Math.min(minX, solid.x(cell));
+            minY = Math.min(minY, solid.y(cell));
+            minZ = Math.min(minZ, solid.z(cell));
+            maxX = Math.max(maxX, solid.x(cell));
+            maxY = Math.max(maxY, solid.y(cell));
+            maxZ = Math.max(maxZ, solid.z(cell));
+        }
+        CellBox box = new CellBox(minX - 1, minY - 1, minZ - 1, maxX - minX + 3, maxY - minY + 3, maxZ - minZ + 3);
+        for (int cell : cells) {
+            box.set(solid.x(cell), solid.y(cell), solid.z(cell));
+        }
+        return box;
+    }
+
     /** Which of these spaces each block of the ship is in, counting from 1. */
     private int[] number(List<CellBox> spaces) {
         int[] numbers = new int[solid.volume()];
@@ -265,24 +399,42 @@ final class HullSurvey {
         return roomier;
     }
 
-    private Found describe(CellBox space, int[] spaceAt, int[] beforeAt, boolean breached) {
+    private interface Place {
+        boolean has(int x, int y, int z);
+    }
+
+    /**
+     * Whether a block is right next to the sea, with nothing in between. If it is a solid one, this is about what would be
+     * there if it were broken. From above the sea would have to rise first, so that doesn't count.
+     */
+    private boolean isOpenToSea(int cell, Place outside) {
+        boolean broken = solid.cells.get(cell);
+        for (int i = 0; i < SIDES.length; i++) {
+            int x = solid.x(cell) + SIDES[i][0];
+            int y = solid.y(cell) + SIDES[i][1];
+            int z = solid.z(cell) + SIDES[i][2];
+            if (SIDES[i][1] <= 0 && outside.has(x, y, z) && (broken || !hull.isClosed(cell, SIDE_AXES[i]))
+                    && !(solid.contains(x, y, z) && hull.isClosed(solid.index(x, y, z), SIDE_AXES[i]))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private Found describe(CellBox space, int[] spaceAt, int[] beforeAt, CellBox outside, boolean breached) {
         BitSet fluid = new BitSet();
         BitSet shell = new BitSet();
         IntArrayList openings = new IntArrayList();
-        int[] shared = new int[before.size()];
         IntArrayList fromSea = new IntArrayList();
         for (int cell = space.cells.nextSetBit(0); cell >= 0; cell = space.cells.nextSetBit(cell + 1)) {
             int x = space.x(cell);
             int y = space.y(cell);
             int z = space.z(cell);
             int here = solid.index(x, y, z);
-            int old = beforeAt[here];
             if (hull.fluid.get(here)) {
                 fluid.set(cell);
             }
-            if (old > 0) {
-                shared[old - 1]++;
-            } else if (wasOutside(x, y, z) && !hull.fluid.get(here)) {
+            if (beforeAt[here] == 0 && wasOutside(x, y, z) && !hull.fluid.get(here)) {
                 fromSea.add(cell);
             }
             for (int i = 0; i < SIDES.length; i++) {
@@ -296,7 +448,8 @@ final class HullSurvey {
                     continue;
                 }
                 if (hull.isClosed(here, SIDE_AXES[i]) || inBox && hull.isClosed(next, SIDE_AXES[i])) {
-                    if (inBox && hull.seeThrough.get(next)) {
+                    // Until the next survey a block that has just been broken is as wet or dry as it is taken to be now.
+                    if (inBox && (hull.seeThrough.get(next) || solid.cells.get(next) && !isOpenToSea(next, outside::get))) {
                         shell.set(space.index(nextX, nextY, nextZ));
                     }
                 } else {
@@ -306,6 +459,6 @@ final class HullSurvey {
                 }
             }
         }
-        return new Found(space, fluid, shell, openings.toIntArray(), breached, shared, fromSea);
+        return new Found(space, fluid, shell, openings.toIntArray(), breached, fromSea);
     }
 }

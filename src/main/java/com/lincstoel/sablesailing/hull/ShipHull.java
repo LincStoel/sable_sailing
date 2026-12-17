@@ -25,10 +25,12 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.LevelChunkSection;
+import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.event.server.ServerStoppedEvent;
 import net.neoforged.neoforge.event.tick.LevelTickEvent;
 import org.jetbrains.annotations.Nullable;
 import org.joml.Vector3d;
+import org.joml.Vector3dc;
 
 /**
  * The air inside a ship that has a Bilge Pump. Its pumps keep it going, and it is forgotten once there are none.
@@ -48,6 +50,9 @@ public final class ShipHull {
     private static final int RETRY_TICKS = 1200;
     /** However many openings are under water, a pocket takes at least this many ticks to fill up. */
     private static final int FASTEST_FLOOD = 100;
+
+    /** How long the pumps count as at work after last drawing water, so that they don't stutter as a ship bobs about. */
+    private static final int DRAIN_LINGER = 10;
 
     private static int lastShape;
     private static final Map<ServerSubLevel, ShipHull> HULLS = new Reference2ObjectOpenHashMap<>();
@@ -73,6 +78,7 @@ public final class ShipHull {
     /** A number that no other set of pockets has had, on this ship or any other. */
     private int shape = ++lastShape;
     private boolean unsynced;
+    private long drainedAt = -DRAIN_LINGER - 1;
     /** How fast the water in the whole ship is rising, in blocks per second. */
     private double flow;
     /** How much there was when that was last worked out, and in which set of pockets. */
@@ -151,6 +157,24 @@ public final class ShipHull {
         }
     }
 
+    /** The water at some place in the world, or null if it is dry or not in a hull. */
+    @Nullable
+    static HullWater waterAt(Level level, Vec3 pos) {
+        for (ShipHull hull : HULLS.values()) {
+            Vector3dc at = hull.level == level ? HullWater.onShip(hull.ship, hull.ship.lastPose(), pos) : null;
+            if (at == null) {
+                continue;
+            }
+            for (AirPocket pocket : hull.pockets) {
+                double depth = pocket.depthAt(level, at, pocket.water());
+                if (depth > 0) {
+                    return new HullWater(hull.ship, depth);
+                }
+            }
+        }
+        return null;
+    }
+
     ServerSubLevel ship() {
         return ship;
     }
@@ -178,6 +202,11 @@ public final class ShipHull {
     /** How fast the water in the whole ship is rising, in blocks per second, or less than 0 if it is going down. */
     double flow() {
         return flow;
+    }
+
+    /** Whether the pumps have any water to draw. */
+    boolean isDraining() {
+        return level.getGameTime() - drainedAt <= DRAIN_LINGER;
     }
 
     /** Called whenever there are other pockets than before, or none. */
@@ -208,8 +237,12 @@ public final class ShipHull {
                 boolean instant = flooding == SailingConfig.Flooding.INSTANT;
                 double inflow = instant || pocket.water() < pocket.submerged()
                         ? pocket.countWetOpenings(level, pose) * SailingConfig.FLOOD_RATE.get() / 20 : 0;
-                power = instant ? flip(pocket, inflow, power)
+                double powerLeft = instant ? flip(pocket, inflow, power)
                         : flood(pocket, inflow, power, lost);
+                if (powerLeft < power || pocket.water() < waterBefore) {
+                    drainedAt = now;
+                }
+                power = powerLeft;
             }
             regions.get(i).update(level, pocket.water());
             unsynced |= pocket.water() != waterBefore || pocket.up() != upBefore && pocket.water() > 0;
@@ -438,13 +471,14 @@ public final class ShipHull {
     }
 
     /**
-     * A pocket keeps its share of the water in the old ones it is made from, and whatever of the sea it has shut in. That
-     * goes by how things were when the survey started: the sea soon closes in where a ship has just been launched from.
+     * A pocket keeps whatever water lay in its part of the old ones, so that what is below a hatch stays there when it is
+     * shut, and whatever of the sea it has shut in. That goes by how things were when the survey started: the sea soon
+     * closes in where a ship has just been launched from.
      */
     private double waterIn(HullSurvey.Found space) {
         double water = 0;
-        for (int i = 0; i < pockets.size(); i++) {
-            water += pockets.get(i).water() * space.shared()[i] / pockets.get(i).space().cells.cardinality();
+        for (AirPocket old : pockets) {
+            water += old.waterIn(space.space());
         }
         return water + sea.countSubmerged(space.space(), space.fromSea());
     }

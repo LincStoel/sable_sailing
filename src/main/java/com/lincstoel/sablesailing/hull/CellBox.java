@@ -1,6 +1,7 @@
 package com.lincstoel.sablesailing.hull;
 
 import java.util.BitSet;
+import java.util.Collection;
 
 /**
  * A box of blocks with one bit for each. The blocks of a column are next to each other, so a run of set bits within a
@@ -27,6 +28,26 @@ final class CellBox {
         this.sizeY = sizeY;
         this.sizeZ = sizeZ;
         this.cells = cells;
+    }
+
+    /** An empty box that is just large enough for some others. */
+    static CellBox around(Collection<CellBox> boxes) {
+        int minX = Integer.MAX_VALUE;
+        int minY = Integer.MAX_VALUE;
+        int minZ = Integer.MAX_VALUE;
+        int maxX = Integer.MIN_VALUE;
+        int maxY = Integer.MIN_VALUE;
+        int maxZ = Integer.MIN_VALUE;
+        for (CellBox box : boxes) {
+            minX = Math.min(minX, box.minX);
+            minY = Math.min(minY, box.minY);
+            minZ = Math.min(minZ, box.minZ);
+            maxX = Math.max(maxX, box.minX + box.sizeX);
+            maxY = Math.max(maxY, box.minY + box.sizeY);
+            maxZ = Math.max(maxZ, box.minZ + box.sizeZ);
+        }
+        return boxes.isEmpty() ? new CellBox(0, 0, 0, 0, 0, 0)
+                : new CellBox(minX, minY, minZ, maxX - minX, maxY - minY, maxZ - minZ);
     }
 
     int volume() {
@@ -71,6 +92,17 @@ final class CellBox {
                 set(x, y, z);
             }
         }
+    }
+
+    /** How many of the blocks set here are also set in another box. */
+    int countIn(CellBox other) {
+        int count = 0;
+        for (int cell = cells.nextSetBit(0); cell >= 0; cell = cells.nextSetBit(cell + 1)) {
+            if (other.get(x(cell), y(cell), z(cell))) {
+                count++;
+            }
+        }
+        return count;
     }
 
     @Override

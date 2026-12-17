@@ -1,6 +1,6 @@
 package com.lincstoel.sablesailing.client.sodium;
 
-import com.lincstoel.sablesailing.mixin.sodium.WaterOcclusionRendererAccessor;
+import com.lincstoel.sablesailing.mixin.WaterOcclusionRendererAccessor;
 import com.mojang.blaze3d.pipeline.RenderTarget;
 import com.mojang.blaze3d.pipeline.TextureTarget;
 import com.mojang.blaze3d.platform.GlStateManager;

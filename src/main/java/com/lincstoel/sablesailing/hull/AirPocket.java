@@ -6,14 +6,17 @@ import it.unimi.dsi.fastutil.ints.IntArrayList;
 import java.util.Arrays;
 import java.util.BitSet;
 import java.util.function.Consumer;
+import java.util.function.IntConsumer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.Direction.Axis;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.util.Mth;
+import net.minecraft.world.level.BlockGetter;
 import org.jetbrains.annotations.Nullable;
 import org.joml.Vector3d;
+import org.joml.Vector3dc;
 
 /**
  * One space inside a ship's hull, and the water that has got into it.
@@ -32,10 +35,8 @@ public final class AirPocket {
     /** The rest of the space. All the numbers here are about this. */
     private final CellBox air;
     private final BitSet shell;
-    private final int[] openings;
+    private int[] openings;
     private final boolean breached;
-    /** Whether it has any openings. Clients are told that much, but not where they are. */
-    private boolean open;
     private final int size;
     /** In blocks. */
     private double water;
@@ -68,7 +69,6 @@ public final class AirPocket {
         this.shell = shell;
         this.openings = openings;
         this.breached = breached;
-        open = openings.length > 0;
         size = air.cells.cardinality();
         IntArrayList runs = new IntArrayList();
         IntArrayList starts = new IntArrayList();
@@ -117,9 +117,9 @@ public final class AirPocket {
         return space.equals(other.space) && fluid.equals(other.fluid) && shell.equals(other.shell);
     }
 
-    /** Takes over the water of another pocket that is the same space, and whether it is open. */
+    /** Takes over the water of another pocket that is the same space, and its openings. */
     void update(AirPocket other) {
-        open = other.open;
+        openings = other.openings;
         update(other.water, other.up);
     }
 
@@ -150,7 +150,12 @@ public final class AirPocket {
 
     /** Whether there is any way in from outside, even if it is above the sea. */
     boolean isOpen() {
-        return open;
+        return openings.length > 0;
+    }
+
+    /** The middle of each opening, as x, y and z in half blocks from the corner of {@link #space}. */
+    int[] openings() {
+        return openings;
     }
 
     boolean isBreached() {
@@ -316,6 +321,98 @@ public final class AirPocket {
         return layers.length;
     }
 
+    /** How many blocks the top of the water is in, or would be in with a little more. */
+    int surfaceSize(double water) {
+        double left = water;
+        for (int size : layers) {
+            if (left < size) {
+                return size;
+            }
+            left -= size;
+        }
+        return 1;
+    }
+
+    /** How much water it takes for {@link #waterLevel} to be this. */
+    double waterUpTo(double level) {
+        double volume = 0;
+        for (int layer = 0; layer < Math.min(level, layers.length); layer++) {
+            volume += layers[layer] * Math.min(level - layer, 1);
+        }
+        return volume;
+    }
+
+    /** How deep a block is in water of some level: 0 if it is dry, and 1 or more if it is full. */
+    double depthAt(BlockPos pos, double level) {
+        return level - layerOf(space.index(pos.getX(), pos.getY(), pos.getZ()));
+    }
+
+    /**
+     * How far below the top of some amount of water inside a point is, or 0 if it is dry or not in the pocket. It also counts
+     * as in there if it is in front of a shut door, on a slab in the floor or the like.
+     */
+    double depthAt(BlockGetter level, Vector3dc pos, double water) {
+        if (water <= 0 || !reaches(level, pos)) {
+            return 0;
+        }
+        Axis axis = up.getAxis();
+        double along = axis.choose(pos.x() - space.minX, pos.y() - space.minY, pos.z() - space.minZ);
+        double height = up.getAxisDirection() == Direction.AxisDirection.POSITIVE ? along : sizeAlong(axis) - along;
+        return Math.max(0, waterLevel(water) - height);
+    }
+
+    /** Whether water in the pocket would get to a point if it were deep enough. */
+    private boolean reaches(BlockGetter level, Vector3dc pos) {
+        BlockPos block = BlockPos.containing(pos.x(), pos.y(), pos.z());
+        if (air.get(block.getX(), block.getY(), block.getZ())) {
+            return true;
+        }
+        if (isShell(block)) {
+            for (Direction way : Direction.values()) {
+                BlockPos next = block.relative(way);
+                // Air stays trapped in any room there is above the pocket.
+                if (way != up.getOpposite() && air.get(next.getX(), next.getY(), next.getZ())
+                        && Nooks.isOpen(level, block, pos, way)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /** Whether a block is one around the air that the sea has to be kept out of as well. */
+    boolean isShell(BlockPos pos) {
+        return space.contains(pos.getX(), pos.getY(), pos.getZ())
+                && shell.get(space.index(pos.getX(), pos.getY(), pos.getZ()));
+    }
+
+    /** The blocks that hold air or water that has got in, but not a fluid of the ship's own. */
+    CellBox air() {
+        return air;
+    }
+
+    double waterIn(CellBox part) {
+        return waterIn(part, water);
+    }
+
+    /** How much of some amount of water inside would lie in some part of the ship. */
+    double waterIn(CellBox part, double water) {
+        if (water <= 0) {
+            return 0;
+        }
+        float level = waterLevel(water);
+        double found = 0;
+        for (int cell = part.cells.nextSetBit(0); cell >= 0; cell = part.cells.nextSetBit(cell + 1)) {
+            int x = part.x(cell);
+            int y = part.y(cell);
+            int z = part.z(cell);
+            if (air.get(x, y, z)) {
+                found += Mth.clamp(level - layerOf(air.index(x, y, z)), 0, 1);
+            }
+        }
+        return found;
+    }
+
     /** The blocks of one layer. */
     void forEachInLayer(int layer, Consumer<BlockPos> action) {
         for (int cell = air.cells.nextSetBit(0); cell >= 0; cell = air.cells.nextSetBit(cell + 1)) {
@@ -330,16 +427,27 @@ public final class AirPocket {
     BoundedBitVolume3i dryVolume(int floodedLayers) {
         BoundedBitVolume3i volume = new BoundedBitVolume3i(space.minX, space.minY, space.minZ,
                 space.minX + space.sizeX - 1, space.minY + space.sizeY - 1, space.minZ + space.sizeZ - 1);
-        boolean any = false;
+        boolean[] any = {false};
+        forEachDry(floodedLayers, cell -> {
+            volume.setOccupied(space.x(cell), space.y(cell), space.z(cell), true);
+            any[0] = true;
+        });
+        return any[0] ? volume : null;
+    }
+
+    /** The blocks of {@link #dryVolume}. */
+    void addDryBlocks(int floodedLayers, CellBox blocks) {
+        forEachDry(floodedLayers, cell -> blocks.set(space.x(cell), space.y(cell), space.z(cell)));
+    }
+
+    private void forEachDry(int floodedLayers, IntConsumer action) {
         for (BitSet part : new BitSet[]{air.cells, shell}) {
             for (int cell = part.nextSetBit(0); cell >= 0; cell = part.nextSetBit(cell + 1)) {
                 if (floodedLayers == 0 || layerOf(cell) >= floodedLayers) {
-                    volume.setOccupied(space.x(cell), space.y(cell), space.z(cell), true);
-                    any = true;
+                    action.accept(cell);
                 }
             }
         }
-        return any ? volume : null;
     }
 
     // Saving
@@ -352,7 +460,12 @@ public final class AirPocket {
         tag.putLongArray("Space", space.cells.toLongArray());
         tag.putLongArray("Fluid", fluid.toLongArray());
         tag.putLongArray("Shell", shell.toLongArray());
-        tag.putBoolean("Open", open);
+        int[] packed = new int[openings.length / 3];
+        for (int i = 0; i < packed.length; i++) {
+            packed[i] = (openings[3 * i] * (2 * space.sizeZ + 1) + openings[3 * i + 2]) * (2 * space.sizeY + 1)
+                    + openings[3 * i + 1];
+        }
+        tag.putIntArray("Openings", packed);
         return writeWater(tag);
     }
 
@@ -374,12 +487,18 @@ public final class AirPocket {
                 || Math.max(space.length(), Math.max(fluid.length(), shell.length())) > (long) box[3] * box[4] * box[5]) {
             return null;
         }
-        // The openings are found again by the first survey.
+        int[] packed = tag.getIntArray("Openings");
+        int[] openings = new int[packed.length * 3];
+        for (int i = 0; i < packed.length; i++) {
+            int column = packed[i] / (2 * box[4] + 1);
+            openings[3 * i] = column / (2 * box[5] + 1);
+            openings[3 * i + 1] = packed[i] % (2 * box[4] + 1);
+            openings[3 * i + 2] = column % (2 * box[5] + 1);
+        }
         AirPocket pocket = new AirPocket(new CellBox(box[0] + origin.getX(), box[1] + origin.getY(),
-                box[2] + origin.getZ(), box[3], box[4], box[5], space), fluid, shell, new int[0], false);
+                box[2] + origin.getZ(), box[3], box[4], box[5], space), fluid, shell, openings, false);
         pocket.up = Direction.from3DDataValue(tag.getByte("Up"));
         pocket.countLayers();
-        pocket.open = tag.getBoolean("Open");
         pocket.setWater(tag.getDouble("Water"));
         return pocket;
     }
