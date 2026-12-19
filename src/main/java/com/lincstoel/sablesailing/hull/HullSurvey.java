@@ -130,12 +130,9 @@ final class HullSurvey {
     /** Counts one for every block in a row that has some hull before it. */
     private void countWalls(int start, int step, int length, int axis) {
         boolean behind = false;
-        boolean closed = hull.isClosed(start, axis);
         for (int i = 1; i < length; i++) {
             int cell = start + i * step;
-            boolean next = hull.isClosed(cell, axis);
-            behind |= closed || next;
-            closed = next;
+            behind = behind || hull.isShut(cell - step, cell, axis);
             if (behind) {
                 walls[cell]++;
             }
@@ -223,8 +220,8 @@ final class HullSurvey {
                     int x = solid.x(cell) + SIDES[j][0];
                     int y = solid.y(cell) + SIDES[j][1];
                     int z = solid.z(cell) + SIDES[j][2];
-                    if (solid.contains(x, y, z) && cells.get(solid.index(x, y, z)) && !hull.isClosed(cell, SIDE_AXES[j])
-                            && !hull.isClosed(solid.index(x, y, z), SIDE_AXES[j])) {
+                    if (solid.contains(x, y, z) && cells.get(solid.index(x, y, z))
+                            && !hull.isShut(cell, solid.index(x, y, z), SIDE_AXES[j])) {
                         cells.clear(solid.index(x, y, z));
                         piece.add(solid.index(x, y, z));
                     }
@@ -296,11 +293,11 @@ final class HullSurvey {
                 int x = solid.x(cell) + SIDES[j][0];
                 int y = solid.y(cell) + SIDES[j][1];
                 int z = solid.z(cell) + SIDES[j][2];
-                if (!solid.contains(x, y, z) || hull.isClosed(cell, SIDE_AXES[j])) {
+                if (!solid.contains(x, y, z)) {
                     continue;
                 }
                 int next = solid.index(x, y, z);
-                if (at[next] == at[cell] || hull.isClosed(next, SIDE_AXES[j])) {
+                if (at[next] == at[cell] || hull.isShut(cell, next, SIDE_AXES[j])) {
                     continue;
                 }
                 int host = find(hosts, at[cell]);
@@ -413,8 +410,13 @@ final class HullSurvey {
             int x = solid.x(cell) + SIDES[i][0];
             int y = solid.y(cell) + SIDES[i][1];
             int z = solid.z(cell) + SIDES[i][2];
-            if (SIDES[i][1] <= 0 && outside.has(x, y, z) && (broken || !hull.isClosed(cell, SIDE_AXES[i]))
-                    && !(solid.contains(x, y, z) && hull.isClosed(solid.index(x, y, z), SIDE_AXES[i]))) {
+            if (SIDES[i][1] > 0 || !outside.has(x, y, z)) {
+                continue;
+            }
+            int next = solid.contains(x, y, z) ? solid.index(x, y, z) : -1;
+            boolean shut = broken ? next >= 0 && hull.isClosed(next, SIDE_AXES[i])
+                    : next >= 0 ? hull.isShut(cell, next, SIDE_AXES[i]) : hull.isClosed(cell, SIDE_AXES[i]);
+            if (!shut) {
                 return true;
             }
         }
@@ -452,7 +454,8 @@ final class HullSurvey {
                     if (inBox && (hull.seeThrough.get(next) || solid.cells.get(next) && !isOpenToSea(next, outside::get))) {
                         shell.set(space.index(nextX, nextY, nextZ));
                     }
-                } else {
+                } else if (!inBox || !hull.isShut(here, next, SIDE_AXES[i])) {
+                    // Where the two fit together the sea neither gets in nor shows, so that isn't a part of the shell.
                     openings.add((x - space.minX) * 2 + 1 + side[0]);
                     openings.add((y - space.minY) * 2 + 1 + side[1]);
                     openings.add((z - space.minZ) * 2 + 1 + side[2]);

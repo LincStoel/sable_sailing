@@ -1,13 +1,14 @@
 package com.lincstoel.sablesailing.hull;
 
+import it.unimi.dsi.fastutil.doubles.DoubleArrayList;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import java.util.ArrayList;
 import java.util.BitSet;
 import java.util.List;
 
 /**
- * Whatever about a ship's shape keeps it from slipping sideways: its keel, its rudder, and the hull itself if it is long
- * and narrow.
+ * Whatever about a ship's shape keeps it from slipping sideways and lets it slide lengthwise: its keel, its rudder, and the
+ * hull itself if it is long and narrow. There is no telling bow from stern, so both ways along are the same.
  *
  * <p>The ship is taken one layer of blocks at a time, as it would look cut through level and seen from above. Each separate
  * piece of a layer holds its course by how much longer it is than it is wide, so it doesn't matter how thick a keel is as
@@ -15,11 +16,13 @@ import java.util.List;
  */
 final class Keel {
     /** A piece this many times as long as it is wide holds its course as well as any. */
-    private static final double SLENDER = 3;
+    private static final double SLENDER = 2;
     /** Less than this isn't worth the work. */
     private static final double LEAST_GRIP = 0.01;
     /** How many sections to cut a piece into at most. */
     private static final int MAX_SECTIONS = 16;
+    /** How many strips to cut a section into at most. */
+    private static final int MAX_STRIPS = 4;
 
     /**
      * A stretch of one piece, across its whole width.
@@ -29,8 +32,26 @@ final class Keel {
      * @param width how far it goes that way
      * @param length how far it goes along the piece
      * @param grip how much it resists being pushed across, where a block's length of a slender piece is 1
+     * @param strips the blocks in it that Sable drags on, from one side to the other
      */
-    record Section(double x, double y, double z, double acrossX, double acrossZ, double width, double length, double grip) {
+    record Section(double x, double y, double z, double acrossX, double acrossZ, double width, double length, double grip,
+            List<Strip> strips) {
+    }
+
+    /**
+     * Part of a section, cut lengthwise. It leans so little that all of its blocks are about as deep in the water.
+     *
+     * @param offset how far across the section the middle of it is from the middle of the section
+     * @param reach how far across its outermost blocks are from that
+     * @param run how far along its outermost blocks are from the middle of the section
+     * @param slide how many blocks' worth of Sable's drag its shape can ease when it moves along, all of it for a slender piece
+     * @param blocks how far across and along each of its blocks is from the middle of the section, by turns
+     */
+    record Strip(double offset, double reach, double run, double slide, double[] blocks) {
+        /** How many blocks it has. */
+        int size() {
+            return blocks.length / 2;
+        }
     }
 
     /** @param solid the ship's blocks, with at least one empty block all the way around them */
@@ -103,6 +124,46 @@ final class Keel {
         return piece;
     }
 
+    /** Whether Sable drags on a block. It leaves out those with others on every side. */
+    private static boolean isDragged(CellBox box, int x, int y, int z) {
+        return box.get(x, y, z) && !(box.get(x - 1, y, z) && box.get(x + 1, y, z) && box.get(x, y - 1, z)
+                && box.get(x, y + 1, z) && box.get(x, y, z - 1) && box.get(x, y, z + 1));
+    }
+
+    /** @param blocks how far across and along each block is from the middle of the section, by turns */
+    private static List<Strip> strips(DoubleArrayList blocks, double grip) {
+        if (blocks.isEmpty()) {
+            return List.of();
+        }
+        double left = Double.POSITIVE_INFINITY;
+        double right = Double.NEGATIVE_INFINITY;
+        for (int i = 0; i < blocks.size(); i += 2) {
+            left = Math.min(left, blocks.getDouble(i));
+            right = Math.max(right, blocks.getDouble(i));
+        }
+        int count = Math.clamp((int) Math.ceil((right - left + 1) / 2 - 1e-6), 1, MAX_STRIPS);
+        double width = (right - left) / count;
+        DoubleArrayList[] held = new DoubleArrayList[count];
+        double[] run = new double[count];
+        for (int i = 0; i < blocks.size(); i += 2) {
+            int strip = width == 0 ? 0 : Math.clamp((int) ((blocks.getDouble(i) - left) / width), 0, count - 1);
+            if (held[strip] == null) {
+                held[strip] = new DoubleArrayList();
+            }
+            held[strip].add(blocks.getDouble(i));
+            held[strip].add(blocks.getDouble(i + 1));
+            run[strip] = Math.max(run[strip], Math.abs(blocks.getDouble(i + 1)));
+        }
+        List<Strip> strips = new ArrayList<>();
+        for (int i = 0; i < count; i++) {
+            if (held[i] != null) {
+                strips.add(new Strip(left + width * (i + 0.5), width / 2, run[i], grip * held[i].size() / 2,
+                        held[i].toDoubleArray()));
+            }
+        }
+        return strips;
+    }
+
     private static void cutUp(CellBox box, int y, IntArrayList piece, List<Section> sections) {
         int count = piece.size();
         double middleX = 0;
@@ -149,19 +210,39 @@ final class Keel {
         for (int cell : piece) {
             int x = cell / box.sizeZ;
             int z = cell % box.sizeZ;
-            double along = (x - middleX) * alongX + (z - middleZ) * alongZ;
-            int part = Math.clamp((int) ((along - back) / (front - back) * parts), 0, parts - 1);
+            int part = part(x - middleX, z - middleZ, alongX, alongZ, back, front, parts);
             blocks[part]++;
             totalX[part] += x;
             totalZ[part] += z;
+        }
+        List<DoubleArrayList> dragged = new ArrayList<>();
+        for (int part = 0; part < parts; part++) {
+            dragged.add(new DoubleArrayList());
+        }
+        for (int cell : piece) {
+            int x = cell / box.sizeZ;
+            int z = cell % box.sizeZ;
+            if (isDragged(box, box.minX + x, y, box.minZ + z)) {
+                int part = part(x - middleX, z - middleZ, alongX, alongZ, back, front, parts);
+                double fromX = x - totalX[part] / blocks[part];
+                double fromZ = z - totalZ[part] / blocks[part];
+                dragged.get(part).add(fromZ * alongX - fromX * alongZ);
+                dragged.get(part).add(fromX * alongX + fromZ * alongZ);
+            }
         }
         for (int part = 0; part < parts; part++) {
             if (blocks[part] > 0) {
                 sections.add(new Section(box.minX + totalX[part] / blocks[part] + 0.5, y + 0.5,
                         box.minZ + totalZ[part] / blocks[part] + 0.5, -alongZ, alongX, width, length / parts,
-                        grip * length * blocks[part] / count));
+                        grip * length * blocks[part] / count, strips(dragged.get(part), grip)));
             }
         }
+    }
+
+    /** Which section a block is in, by how far it is from the middle of the piece. */
+    private static int part(double x, double z, double alongX, double alongZ, double back, double front, int parts) {
+        double along = x * alongX + z * alongZ;
+        return Math.clamp((int) ((along - back) / (front - back) * parts), 0, parts - 1);
     }
 
     private Keel() {

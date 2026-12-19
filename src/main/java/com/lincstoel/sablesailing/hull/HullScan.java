@@ -55,26 +55,26 @@ final class HullScan {
                 int x = column / box.sizeZ;
                 if (!hull.isClosed(cell, HullShape.X)) {
                     if (x > 0) {
-                        run(hull, HullShape.X, closed, now, cell - stepX);
+                        run(hull, HullShape.X, closed, now, cell, cell - stepX);
                     }
                     if (x < box.sizeX - 1) {
-                        run(hull, HullShape.X, closed, now, cell + stepX);
+                        run(hull, HullShape.X, closed, now, cell, cell + stepX);
                     }
                 }
                 if (!hull.isClosed(cell, HullShape.Z)) {
                     if (z > 0) {
-                        run(hull, HullShape.Z, closed, now, cell - stepZ);
+                        run(hull, HullShape.Z, closed, now, cell, cell - stepZ);
                     }
                     if (z < box.sizeZ - 1) {
-                        run(hull, HullShape.Z, closed, now, cell + stepZ);
+                        run(hull, HullShape.Z, closed, now, cell, cell + stepZ);
                     }
                 }
                 if (!hull.isClosed(cell, HullShape.Y)) {
                     if (y > 0) {
-                        run(hull, HullShape.Y, closed, now, cell - 1);
+                        run(hull, HullShape.Y, closed, now, cell, cell - 1);
                     }
                     if (y < box.sizeY - 1) {
-                        run(hull, HullShape.Y, closed, y < level ? now : above, cell + 1);
+                        run(hull, HullShape.Y, closed, y < level ? now : above, cell, cell + 1);
                     }
                 }
             }
@@ -88,10 +88,10 @@ final class HullScan {
         return dry;
     }
 
-    /** Has water run along an axis into {@code cell}, if that isn't closed to it. */
-    private static void run(HullShape hull, int axis, BitSet closed, IntArrayList queue, int cell) {
-        if (!hull.isClosed(cell, axis)) {
-            reach(closed, queue, cell);
+    /** Has water run along an axis from one block into the next, if nothing is in the way. */
+    private static void run(HullShape hull, int axis, BitSet closed, IntArrayList queue, int cell, int next) {
+        if (!closed.get(next) && !hull.isShut(cell, next, axis)) {
+            reach(closed, queue, next);
         }
     }
 
@@ -129,16 +129,16 @@ final class HullScan {
             maxZ = Math.max(maxZ, z);
             // The empty blocks around the ship are never dry, so these can't run off the edge of the box.
             if (!hull.isClosed(cell, HullShape.X)) {
-                take(hull, HullShape.X, dry, space, cell - stepX);
-                take(hull, HullShape.X, dry, space, cell + stepX);
+                take(hull, HullShape.X, dry, space, cell, cell - stepX);
+                take(hull, HullShape.X, dry, space, cell, cell + stepX);
             }
             if (!hull.isClosed(cell, HullShape.Z)) {
-                take(hull, HullShape.Z, dry, space, cell - stepZ);
-                take(hull, HullShape.Z, dry, space, cell + stepZ);
+                take(hull, HullShape.Z, dry, space, cell, cell - stepZ);
+                take(hull, HullShape.Z, dry, space, cell, cell + stepZ);
             }
             if (!hull.isClosed(cell, HullShape.Y)) {
-                take(hull, HullShape.Y, dry, space, cell - 1);
-                take(hull, HullShape.Y, dry, space, cell + 1);
+                take(hull, HullShape.Y, dry, space, cell, cell - 1);
+                take(hull, HullShape.Y, dry, space, cell, cell + 1);
             }
         }
         CellBox pocket = new CellBox(minX, minY, minZ, maxX - minX + 1, maxY - minY + 1, maxZ - minZ + 1);
@@ -149,10 +149,10 @@ final class HullScan {
         return pocket;
     }
 
-    private static void take(HullShape hull, int axis, BitSet dry, IntArrayList space, int cell) {
-        if (dry.get(cell) && !hull.isClosed(cell, axis)) {
-            dry.clear(cell);
-            space.add(cell);
+    private static void take(HullShape hull, int axis, BitSet dry, IntArrayList space, int cell, int next) {
+        if (dry.get(next) && !hull.isShut(cell, next, axis)) {
+            dry.clear(next);
+            space.add(next);
         }
     }
 

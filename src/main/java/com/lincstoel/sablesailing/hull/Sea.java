@@ -2,6 +2,7 @@ package com.lincstoel.sablesailing.hull;
 
 import dev.ryanhcode.sable.companion.math.Pose3d;
 import dev.ryanhcode.sable.companion.math.Pose3dc;
+import dev.ryanhcode.sable.physics.chunk.VoxelNeighborhoodState;
 import it.unimi.dsi.fastutil.ints.IntList;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -9,6 +10,7 @@ import net.minecraft.core.SectionPos;
 import net.minecraft.tags.FluidTags;
 import net.minecraft.util.Mth;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.material.FlowingFluid;
 import net.minecraft.world.level.material.FluidState;
@@ -49,18 +51,34 @@ final class Sea {
         return chunk;
     }
 
-    /** Whether the water here is falling through the air, or is about to, rather than part of a sea. */
+    /**
+     * Whether the water here is falling through the air, or is about to, rather than part of a sea. In the middle of a
+     * waterfall there is no air beside it, but no still water either.
+     */
     private boolean isStream(LevelChunk chunk, int x, int y, int z) {
-        if (!isFalling(chunk.getFluidState(x, y, z)) && !isFalling(chunk.getFluidState(x, y - 1, z))) {
+        if (!isFallingAt(chunk, x, y, z)) {
             return false;
         }
+        boolean besideStillWater = false;
         for (Direction side : Direction.Plane.HORIZONTAL) {
-            LevelChunk beside = chunkAt(x + side.getStepX(), z + side.getStepZ());
-            if (beside != null && beside.getBlockState(pos.set(x + side.getStepX(), y, z + side.getStepZ())).isAir()) {
+            int nextX = x + side.getStepX();
+            int nextZ = z + side.getStepZ();
+            LevelChunk beside = chunkAt(nextX, nextZ);
+            if (beside == null) {
+                continue;
+            }
+            if (beside.getBlockState(pos.set(nextX, y, nextZ)).isAir()) {
                 return true;
             }
+            besideStillWater |= beside.getFluidState(nextX, y, nextZ).is(FluidTags.WATER)
+                    && !isFallingAt(beside, nextX, y, nextZ);
         }
-        return false;
+        return !besideStillWater;
+    }
+
+    /** Whether the water here is falling, or is about to. */
+    private static boolean isFallingAt(LevelChunk chunk, int x, int y, int z) {
+        return isFalling(chunk.getFluidState(x, y, z)) || isFalling(chunk.getFluidState(x, y - 1, z));
     }
 
     private static boolean isFalling(FluidState fluid) {
@@ -111,6 +129,21 @@ final class Sea {
         }
         FluidState fluid = chunk.getFluidState(x, y, z);
         return fluid.is(FluidTags.WATER) && y + fluid.getHeight(chunk, pos.set(x, y, z)) > point.y;
+    }
+
+    /**
+     * Whether Sable leaves a ship's block alone here, though the sea may seem to cover it: in seagrass, coral, a waterlogged
+     * block or anything else that isn't water itself or kelp. Not in the air, as how deep a block is tells about that.
+     */
+    boolean isDragless(double x, double y, double z) {
+        int blockX = Mth.floor(x);
+        int blockZ = Mth.floor(z);
+        LevelChunk chunk = chunkAt(blockX, blockZ);
+        if (chunk == null) {
+            return false;
+        }
+        BlockState state = chunk.getBlockState(pos.set(blockX, Mth.floor(y), blockZ));
+        return !state.isAir() && !VoxelNeighborhoodState.isLiquid(state);
     }
 
     /** The sea around a whole ship at some moment, and how the ship lay in it. */

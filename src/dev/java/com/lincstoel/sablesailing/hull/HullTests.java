@@ -50,6 +50,8 @@ import net.minecraft.world.level.block.FallingBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
+import net.minecraft.world.level.block.state.properties.Half;
+import net.minecraft.world.level.block.state.properties.SlabType;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.capabilities.Capabilities;
 import net.neoforged.neoforge.common.NeoForgeMod;
@@ -472,7 +474,32 @@ public final class HullTests {
             require(helper, pocket.size() == AIR, "Wrong amount of air: " + pocket.size());
             // Some of it spreads out over the ground as an ordinary shallow flow.
             require(helper, pocket.submerged() < AIR / 10.0, "It takes the waterfalls for a sea: " + pocket.submerged());
+            // Which columns that looked at depends on just where the ship lies, so this looks at them all.
+            Sea sea = new Sea(helper.getLevel());
+            for (BlockPos pos : BlockPos.betweenClosed(LOW.atY(6), HIGH.atY(6))) {
+                double height = sea.heightNear(middleOf(helper, pos), 3.5);
+                require(helper, height == Double.NEGATIVE_INFINITY, "It takes the waterfall at " + pos + " for a sea");
+            }
         }).thenSucceed();
+    }
+
+    /** The sea is still the sea where some of it is falling, such as into a gap that has just been made in it. */
+    @GameTest(template = ARENA, batch = "hull_falling")
+    public static void fallingWaterInSeaIsSea(GameTestHelper helper) {
+        fillPool(helper);
+        BlockPos top = new BlockPos(20, 8, 20);
+        BlockState falling = Blocks.WATER.defaultBlockState().setValue(BlockStateProperties.LEVEL, 8);
+        fill(helper, top.below(3), top, falling);
+        require(helper, helper.getBlockState(top) == falling, "The water isn't falling");
+        double height = new Sea(helper.getLevel()).heightNear(middleOf(helper, top), 2)
+                - helper.absolutePos(BlockPos.ZERO).getY();
+        require(helper, height > 8.5 && height < 9, "The sea is " + height + " high, not just under 9");
+        helper.succeed();
+    }
+
+    private static Vector3d middleOf(GameTestHelper helper, BlockPos pos) {
+        Vec3 middle = helper.absolutePos(pos).getCenter();
+        return new Vector3d(middle.x, middle.y, middle.z);
     }
 
     /** Only the first of these changes what keeps water out, but the sea would show in the window. */
@@ -946,6 +973,66 @@ public final class HullTests {
     private static void requireClosed(GameTestHelper helper, BlockState state, int axes) {
         int closed = new Watertight(helper.getLevel()).closedAxes(state, helper.absolutePos(BlockPos.ZERO));
         require(helper, closed == axes, state + " is closed along " + closed + ", not " + axes);
+    }
+
+    /** Which blocks next to each other leave no way through between them, going by the shapes they really have. */
+    @GameTest(template = ARENA, batch = "hull_fit")
+    public static void slabsAndStairsFitTogether(GameTestHelper helper) {
+        BlockState bottom = Blocks.OAK_SLAB.defaultBlockState();
+        BlockState top = bottom.setValue(BlockStateProperties.SLAB_TYPE, SlabType.TOP);
+        BlockState stairs = Blocks.OAK_STAIRS.defaultBlockState().setValue(BlockStateProperties.HORIZONTAL_FACING, Direction.EAST);
+        BlockState upsideDown = stairs.setValue(BlockStateProperties.HALF, Half.TOP);
+        BlockState turned = stairs.setValue(BlockStateProperties.HORIZONTAL_FACING, Direction.WEST);
+        for (Axis axis : List.of(Axis.X, Axis.Z)) {
+            requireShut(helper, bottom, top, axis, true);
+            requireShut(helper, top, bottom, axis, true);
+            requireShut(helper, bottom, bottom, axis, false);
+            requireShut(helper, top, top, axis, false);
+            requireShut(helper, top, Blocks.AIR.defaultBlockState(), axis, false);
+            requireShut(helper, top, Blocks.OAK_FENCE.defaultBlockState(), axis, false);
+        }
+        // Along Z these stairs are open on the west side, above or below.
+        requireShut(helper, stairs, top, Axis.Z, true);
+        requireShut(helper, stairs, bottom, Axis.Z, false);
+        requireShut(helper, upsideDown, bottom, Axis.Z, true);
+        requireShut(helper, stairs, stairs, Axis.Z, false);
+        requireShut(helper, stairs, turned, Axis.Z, true);
+        requireShut(helper, stairs, upsideDown, Axis.Z, true);
+        helper.succeed();
+    }
+
+    private static void requireShut(GameTestHelper helper, BlockState first, BlockState second, Axis axis, boolean shut) {
+        Watertight watertight = new Watertight(helper.getLevel());
+        BlockPos pos = helper.absolutePos(BlockPos.ZERO);
+        HullShape shape = new HullShape(new CellBox(0, 0, 0, 2, 2, 2));
+        int next = axis == Axis.X ? shape.solid.index(1, 0, 0) : shape.solid.index(0, 0, 1);
+        shape.close(0, watertight.closedAxes(first, pos));
+        shape.fill(0, watertight.filledQuarters(first, pos));
+        shape.close(next, watertight.closedAxes(second, pos));
+        shape.fill(next, watertight.filledQuarters(second, pos));
+        int along = axis == Axis.X ? HullShape.X : HullShape.Z;
+        require(helper, shape.isShut(0, next, along) == shut && shape.isShut(next, 0, along) == shut,
+                first + " and " + second + (shut ? " leak along " : " don't leak along ") + axis);
+    }
+
+    /** A side of slabs two blocks thick keeps the sea out, until one of them is swapped for the other half. */
+    @GameTest(template = ARENA, batch = "hull_slab_side", timeoutTicks = 600)
+    public static void sideOfSlabsKeepsWaterOut(GameTestHelper helper) {
+        buildHull(helper, true);
+        BlockState bottom = Blocks.STONE_BRICK_SLAB.defaultBlockState();
+        BlockState top = bottom.setValue(BlockStateProperties.SLAB_TYPE, SlabType.TOP);
+        BlockPos outer = LOW.offset(5, 1, 0);
+        fill(helper, outer.offset(-1, 0, 1), outer.offset(1, 0, 1), STONE);
+        helper.setBlock(outer, top);
+        helper.setBlock(outer.south(), bottom);
+        superGlue(helper, LOW, HIGH);
+        Ship[] ship = new Ship[1];
+        helper.startSequence().thenExecuteAfter(2, () -> ship[0] = launchHull(helper)).thenExecuteAfter(100, () -> {
+            require(helper, air(helper, ship[0]) == AIR - 2, "Wrong amount of air: " + air(helper, ship[0]));
+            require(helper, water(helper, ship[0]) == 0, "Took on " + water(helper, ship[0]) + " through the slabs");
+            set(helper, ship[0], outer, bottom);
+        }).thenExecuteAfter(100, () ->
+                require(helper, water(helper, ship[0]) > 5, "Water should run over two bottom slabs")).thenSucceed();
     }
 
     /** A wide ship has far more openings along its rim than are looked at in a tick. */

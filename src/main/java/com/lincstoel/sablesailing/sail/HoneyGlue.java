@@ -75,16 +75,6 @@ final class HoneyGlue {
         return list.stream().map(tag -> SuperGlueEntity.readBoundingBox((CompoundTag) tag)).toList();
     }
 
-    /** Whether one box holds both blocks, as with super glue. */
-    boolean joins(BlockPos a, BlockPos b) {
-        for (AABB box : boxes) {
-            if (box.contains(Vec3.atCenterOf(a)) && box.contains(Vec3.atCenterOf(b))) {
-                return true;
-            }
-        }
-        return false;
-    }
-
     /** The boxes that hold a block. */
     List<AABB> holding(BlockPos pos) {
         return boxes.stream().filter(box -> box.contains(Vec3.atCenterOf(pos))).toList();

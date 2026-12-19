@@ -125,10 +125,102 @@ public final class LateralDragTests {
     @GameTest(template = ARENA, batch = "drag_off", timeoutTicks = 600)
     public static void canBeTurnedOff(GameTestHelper helper) {
         SailingConfig.LATERAL_DRAG.set(0.0);
+        SailingConfig.LENGTHWISE_DRAG.set(1.0);
         buildRaft(helper, 2, 6);
         buildKeel(helper, 1, PLANKS);
         compare(helper, "Turned off", new Ship[1], (forward, sideways) ->
                 require(helper, Math.abs(sideways / forward - 1) < 0.02, "Shouldn't mind which way it goes")).thenSucceed();
+    }
+
+    /** Both ways along, and by as much as it says, for a raft and keel that are slender all through. */
+    @GameTest(template = ARENA, batch = "drag_lengthwise", timeoutTicks = 900)
+    public static void slidesLengthwise(GameTestHelper helper) {
+        buildRaft(helper, 1, 6);
+        buildKeel(helper, 1, PLANKS);
+        SailingConfig.LENGTHWISE_DRAG.set(1.0);
+        Ship[] ship = new Ship[1];
+        double[] drag = new double[2];
+        GameTestSequence sequence = helper.startSequence().thenExecuteAfter(2, () -> ship[0] = launch(helper, MIDDLE))
+                .thenIdle(80);
+        measure(sequence, ship, new Vector3d(0, 0, 1), full -> {
+            drag[0] = full;
+            SailingConfig.LENGTHWISE_DRAG.set(SailingConfig.LENGTHWISE_DRAG.getDefault());
+        }).thenIdle(40);
+        measure(sequence, ship, new Vector3d(0, 0, 1), ahead -> drag[1] = ahead).thenIdle(40);
+        measure(sequence, ship, new Vector3d(0, 0, -1), astern -> {
+            SableSailing.LOGGER.info("Lengthwise: drag {} to Sable, {} ahead and {} astern", drag[0], drag[1], astern);
+            require(helper, drag[1] < 0.5 * drag[0] && drag[1] > 0.2 * drag[0], "Should slide easily, but not without any drag");
+            require(helper, Math.abs(astern / drag[1] - 1) < 0.1, "Should slide as easily astern");
+        }).thenSucceed();
+    }
+
+    /** Taking off as much of Sable's drag as can be should never push a ship along. */
+    private static void requireStops(GameTestHelper helper, double leastLean) {
+        requireStops(helper, leastLean, () -> {
+        }, () -> {
+        });
+    }
+
+    /**
+     * @param beforePush what to do once the ship has settled
+     * @param atEnd what else to check once it should have slowed down
+     */
+    private static void requireStops(GameTestHelper helper, double leastLean, Runnable beforePush, Runnable atEnd) {
+        SailingConfig.LENGTHWISE_DRAG.set(0.01);
+        SailingConfig.FULL_DRAG_SPEED.set(1000.0);
+        Ship[] ship = new Ship[1];
+        double[] speed = new double[1];
+        helper.startSequence().thenExecuteAfter(2, () -> ship[0] = launch(helper, MIDDLE)).thenIdle(100)
+                .thenExecute(beforePush)
+                .thenExecute(() -> RigidBodyHandle.of(ship[0].level())
+                        .addLinearAndAngularVelocity(new Vector3d(0, 0, 1), new Vector3d()))
+                .thenExecuteAfter(5, () -> speed[0] = ship[0].velocity().z)
+                .thenExecuteAfter(120, () -> {
+                    SableSailing.LOGGER.info("Slowed from {} to {}, leaning {}", speed[0], ship[0].velocity(), ship[0].lean());
+                    atEnd.run();
+                    require(helper, ship[0].lean() >= leastLean, "Should lean by more than " + ship[0].lean());
+                    require(helper, Math.abs(ship[0].velocity().z) < 0.8 * speed[0], "Should slow down by itself");
+                }).thenSucceed();
+    }
+
+    @GameTest(template = ARENA, batch = "drag_least", timeoutTicks = 600)
+    public static void leastDragStillStops(GameTestHelper helper) {
+        buildRaft(helper, 1, 6);
+        buildKeel(helper, 1, PLANKS);
+        requireStops(helper, 0);
+    }
+
+    /** A hollow hull with its cargo all on one side. */
+    @GameTest(template = ARENA, batch = "drag_least_leaning", timeoutTicks = 600)
+    public static void leastDragStopsLeaningHull(GameTestHelper helper) {
+        buildRaft(helper, 2, 6);
+        build(helper, MIDDLE.offset(-2, 1, -6), MIDDLE.offset(2, 3, 6), PLANKS);
+        fill(helper, MIDDLE.offset(-1, 1, -5), MIDDLE.offset(1, 3, 5), AIR);
+        fill(helper, MIDDLE.offset(-1, 1, -3), MIDDLE.offset(-1, 1, 3), Blocks.IRON_BLOCK.defaultBlockState());
+        requireStops(helper, 8);
+    }
+
+    /**
+     * Seagrass holds water, but Sable doesn't drag on it, so there is nothing to take off. The keel's lowest layer runs through
+     * a meadow of it.
+     */
+    @GameTest(template = ARENA, batch = "drag_least_seagrass", timeoutTicks = 600)
+    public static void leastDragStopsInSeagrass(GameTestHelper helper) {
+        buildRaft(helper, 1, 6);
+        buildKeel(helper, 1, PLANKS);
+        BlockState seagrass = Blocks.SEAGRASS.defaultBlockState();
+        BlockPos low = new BlockPos(1, 7, 1);
+        BlockPos high = new BlockPos(38, 7, 38);
+        // Once the water has settled, and without updates, as seagrass breaks with only water under it and takes the
+        // rest of the meadow with it.
+        requireStops(helper, 0, () -> BlockPos.betweenClosed(low, high).forEach(pos -> helper.getLevel()
+                .setBlock(helper.absolutePos(pos), seagrass, Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE)), () -> {
+            int kept = 0;
+            for (BlockPos pos : BlockPos.betweenClosed(low, high)) {
+                kept += helper.getBlockState(pos).is(Blocks.SEAGRASS) ? 1 : 0;
+            }
+            require(helper, kept == 38 * 38, "Seagrass should all still be there, but only " + kept + " is");
+        });
     }
 
     /** A keel that is knocked off stops working, without the ship being launched again. */
@@ -283,7 +375,7 @@ public final class LateralDragTests {
             bearing[0] = findBearing(helper, hull[0]);
         }).thenIdle(40);
         turnSlowly(sequence, bearing, 45);
-        sequence.thenIdle(10).thenExecute(() -> winch[0].assemble()).thenIdle(160).thenExecute(() -> {
+        sequence.thenIdle(10).thenExecute(() -> winch[0].assemble()).thenIdle(110).thenExecute(() -> {
             require(helper, winch[0].isSet(), "The sail isn't set");
             Vector3d velocity = RigidBodyHandle.of(hull[0]).getLinearVelocity(new Vector3d());
             Vector3d cloth = ((ServerSubLevel) Sable.HELPER.getContaining(winch[0])).logicalPose()
@@ -305,6 +397,23 @@ public final class LateralDragTests {
     @AfterBatch(batch = "drag_off")
     public static void restoreAfterOff(ServerLevel level) {
         SailingConfig.LATERAL_DRAG.set(SailingConfig.LATERAL_DRAG.getDefault());
+        SailingConfig.LENGTHWISE_DRAG.set(SailingConfig.LENGTHWISE_DRAG.getDefault());
+    }
+
+    @AfterBatch(batch = "drag_least")
+    public static void restoreAfterLeast(ServerLevel level) {
+        SailingConfig.LENGTHWISE_DRAG.set(SailingConfig.LENGTHWISE_DRAG.getDefault());
+        SailingConfig.FULL_DRAG_SPEED.set(SailingConfig.FULL_DRAG_SPEED.getDefault());
+    }
+
+    @AfterBatch(batch = "drag_least_leaning")
+    public static void restoreAfterLeaning(ServerLevel level) {
+        restoreAfterLeast(level);
+    }
+
+    @AfterBatch(batch = "drag_least_seagrass")
+    public static void restoreAfterSeagrass(ServerLevel level) {
+        restoreAfterLeast(level);
     }
 
     @AfterBatch(batch = "drag_strong")

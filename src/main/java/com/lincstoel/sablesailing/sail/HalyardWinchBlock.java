@@ -17,13 +17,14 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.context.BlockPlaceContext;
 import net.minecraft.world.item.context.UseOnContext;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.LevelReader;
 import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.BlockHitResult;
 
 /**
- * Takes in and lets out a sail that touches its front, or either side that its shaft doesn't come out of. Right-clicking it assembles the sail like any Create contraption, and
- * turning its shaft furls or unfurls it.
+ * Takes in and lets out a sail that touches its front, or either side that its shaft doesn't come out of. Right-clicking it
+ * assembles the sail like any Create contraption, and turning its shaft, or the one in its base, furls or unfurls it.
  */
 public class HalyardWinchBlock extends DirectionalAxisKineticBlock implements IBE<HalyardWinchBlockEntity>,
         BlockSubLevelAssemblyListener {
@@ -63,6 +64,19 @@ public class HalyardWinchBlock extends DirectionalAxisKineticBlock implements IB
             }
         }
         return sides;
+    }
+
+    /** The winch can be turned through its base too. */
+    @Override
+    public boolean hasShaftTowards(LevelReader level, BlockPos pos, BlockState state, Direction face) {
+        return face == state.getValue(FACING).getOpposite() || super.hasShaftTowards(level, pos, state, face);
+    }
+
+    /** Create only compares the main shaft, but a winch can turn around that and take its base off what drives it. */
+    @Override
+    protected boolean areStatesKineticallyEquivalent(BlockState oldState, BlockState newState) {
+        return super.areStatesKineticallyEquivalent(oldState, newState)
+                && oldState.getValue(FACING) == newState.getValue(FACING);
     }
 
     private static boolean touchesSail(BlockPlaceContext context, Direction side) {

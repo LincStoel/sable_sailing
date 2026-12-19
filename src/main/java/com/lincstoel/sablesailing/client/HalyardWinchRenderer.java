@@ -2,11 +2,13 @@ package com.lincstoel.sablesailing.client;
 
 import com.lincstoel.sablesailing.SableSailing;
 import com.lincstoel.sablesailing.sail.FurledSailBlock;
+import com.lincstoel.sablesailing.sail.HalyardWinchBlock;
 import com.lincstoel.sablesailing.sail.HalyardWinchBlockEntity;
 import com.lincstoel.sablesailing.sail.SailContraption;
 import com.lincstoel.sablesailing.sail.SailLayout;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
+import com.simibubi.create.AllPartialModels;
 import com.simibubi.create.content.kinetics.base.KineticBlockEntityRenderer;
 import com.simibubi.create.foundation.blockEntity.renderer.SmartBlockEntityRenderer;
 import dev.engine_room.flywheel.lib.model.baked.PartialModel;
@@ -29,7 +31,7 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.state.BlockState;
 import org.jetbrains.annotations.Nullable;
 
-/** Draws the turning shaft and rope drum, and the rolls growing along the sail's edge while it is being taken in. */
+/** Draws the turning shafts and rope drum, and the rolls growing along the sail's edge while it is being taken in. */
 public class HalyardWinchRenderer extends SmartBlockEntityRenderer<HalyardWinchBlockEntity> {
     private static final PartialModel DRUM = PartialModel.of(SableSailing.rl("block/halyard_winch/drum"));
     /** Rolls are drawn this much over size, so that none of their faces flicker against those of the sail inside them. */
@@ -53,6 +55,11 @@ public class HalyardWinchRenderer extends SmartBlockEntityRenderer<HalyardWinchB
         Axis axis = KineticBlockEntityRenderer.getRotationAxisOf(winch);
         VertexConsumer solid = buffers.getBuffer(RenderType.solid());
         KineticBlockEntityRenderer.renderRotatingKineticBlock(winch, KineticBlockEntityRenderer.shaft(axis), pose, solid, light);
+        Direction base = winch.getBlockState().getValue(HalyardWinchBlock.FACING).getOpposite();
+        KineticBlockEntityRenderer.kineticRotationTransform(
+                CachedBuffers.partialFacing(AllPartialModels.SHAFT_HALF, winch.getBlockState(), base), winch, base.getAxis(),
+                KineticBlockEntityRenderer.getAngleForBe(winch, winch.getBlockPos(), base.getAxis()), light)
+                .renderInto(pose, solid);
 
         SuperByteBuffer drum = CachedBuffers.partial(DRUM, winch.getBlockState());
         KineticBlockEntityRenderer.standardKineticRotationTransform(drum, winch, light);

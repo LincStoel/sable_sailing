@@ -42,7 +42,7 @@ public final class ShipHull {
     /** Sable's own lift for a block under water. */
     private static final double LIFT = 10.5;
     /** Sable's own drag on a block under water. */
-    private static final double DRAG = 1.7;
+    static final double DRAG = 1.7;
     /** How long to let changes add up before surveying the ship again. */
     private static final int SURVEY_DELAY = 5;
     private static final int SYNC_TICKS = 10;
@@ -149,8 +149,7 @@ public final class ShipHull {
         }
         if (Sable.HELPER.getContaining(level, pos) instanceof ServerSubLevel ship) {
             ShipHull hull = HULLS.get(ship);
-            if (hull != null && (hull.watertight.closedAxes(before, pos) != hull.watertight.closedAxes(after, pos)
-                    || hull.watertight.isSeeThrough(before, pos) != hull.watertight.isSeeThrough(after, pos)
+            if (hull != null && (!hull.watertight.isAlike(before, after, pos)
                     || before.getFluidState().isEmpty() != after.getFluidState().isEmpty())) {
                 hull.surveyAt = Math.min(hull.surveyAt, level.getGameTime() + SURVEY_DELAY);
             }
@@ -403,15 +402,17 @@ public final class ShipHull {
                     for (int y = 0; y < 16; y++) {
                         BlockState state = section.getBlockState(x, y, z);
                         int axes = watertight.closedAxes(state, pos.set(west + x, bottom + y, north + z));
+                        int quarters = watertight.filledQuarters(state, pos);
                         boolean fluid = !state.getFluidState().isEmpty();
-                        if (axes == 0 && !fluid || !box.contains(pos.getX(), pos.getY(), pos.getZ())) {
+                        if (axes == 0 && quarters == 0 && !fluid || !box.contains(pos.getX(), pos.getY(), pos.getZ())) {
                             continue;
                         }
                         int cell = box.index(pos.getX(), pos.getY(), pos.getZ());
                         shape.close(cell, axes);
+                        shape.fill(cell, quarters);
                         if (fluid) {
                             shape.fluid.set(cell);
-                        } else if (watertight.isSeeThrough(state, pos)) {
+                        } else if (axes != 0 && watertight.isSeeThrough(state, pos)) {
                             shape.seeThrough.set(cell);
                         }
                     }

@@ -6,6 +6,7 @@
   "mixins": [
     "EntityMixin",
     "FishingHookMixin",
+    "KineticEffectHandlerAccessor",
     "LevelChunkMixin",
     "PlayerMixin",
     "ServerGamePacketListenerImplMixin"

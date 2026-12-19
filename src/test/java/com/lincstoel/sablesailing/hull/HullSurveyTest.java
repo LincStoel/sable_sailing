@@ -139,6 +139,62 @@ class HullSurveyTest {
         assertEquals(9, openings(after.getFirst()));
     }
 
+    /** The halves of a block that a slab fills at each of its four sides. */
+    private static int slab(int half) {
+        int filled = 0;
+        for (int end = 0; end < 2; end++) {
+            for (int along = 0; along < 2; along++) {
+                filled |= HullShape.quarter(HullShape.X, end, half, along) | HullShape.quarter(HullShape.Z, end, along, half);
+            }
+        }
+        return filled;
+    }
+
+    /** A hull with a side two blocks thick, and a porthole through it with a slab in each of those. */
+    private static HullShape slabsInPorthole(int outer, int inner) {
+        CellBox hull = tub(6, 5, 5);
+        for (int y = 2; y <= 5; y++) {
+            for (int z = 2; z <= 4; z++) {
+                hull.set(2, y, z);
+            }
+        }
+        clear(hull, 1, 3, 3);
+        clear(hull, 2, 3, 3);
+        HullShape shape = new HullShape(hull);
+        for (int x = 1; x <= 2; x++) {
+            int cell = hull.index(x, 3, 3);
+            shape.close(cell, HullShape.Y);
+            shape.fill(cell, slab(x == 1 ? outer : inner));
+            shape.seeThrough.set(cell);
+        }
+        return shape;
+    }
+
+    @Test
+    void slabsThatFitTogetherKeepWaterOut() {
+        for (int outer = 0; outer < 2; outer++) {
+            List<Found> found = survey(slabsInPorthole(outer, 1 - outer), List.of());
+            assertEquals(1, found.size());
+            Found hold = found.getFirst();
+            // What room there is over the inner slab is a part of the hold, and the outer one is out in the sea.
+            assertEquals(3 * 3 * 4 + 1, size(hold));
+            assertEquals(9, openings(hold));
+            assertFalse(hold.shell().get(hold.space().index(1, 3, 3)));
+        }
+    }
+
+    @Test
+    void waterRunsPastSlabsOfTheSameHalf() {
+        List<Found> before = survey(slabsInPorthole(0, 1), List.of());
+        for (int half = 0; half < 2; half++) {
+            HullShape leaky = slabsInPorthole(half, half);
+            assertEquals(3 * 3, size(survey(leaky, List.of()).getFirst()));
+            Found after = survey(leaky, before).getFirst();
+            assertTrue(after.breached());
+            assertEquals(9 + 1, openings(after));
+        }
+    }
+
     @Test
     void floorOfSlabsHoldsOutWater() {
         CellBox hull = tub(5, 4, 5);

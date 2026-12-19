@@ -21,6 +21,8 @@ public final class SailingConfig {
     public static final ModConfigSpec.DoubleValue SAIL_FORCE;
     public static final ModConfigSpec.DoubleValue HULL_LIFT;
     public static final ModConfigSpec.DoubleValue LATERAL_DRAG;
+    public static final ModConfigSpec.DoubleValue LENGTHWISE_DRAG;
+    public static final ModConfigSpec.DoubleValue FULL_DRAG_SPEED;
     public static final ModConfigSpec.EnumValue<Flooding> FLOODING;
     public static final ModConfigSpec.DoubleValue FLOOD_RATE;
     public static final ModConfigSpec.DoubleValue PUMP_RATE;
@@ -34,9 +36,9 @@ public final class SailingConfig {
         ModConfigSpec.Builder builder = new ModConfigSpec.Builder();
         builder.push("wind");
         MIN_WIND = builder.comment("The gentlest the wind blows in clear weather, in blocks per second.")
-                .defineInRange("minSpeed", 4.0, 0.0, 64.0);
+                .defineInRange("minSpeed", 8.0, 0.0, 64.0);
         MAX_WIND = builder.comment("The hardest the wind blows in clear weather, in blocks per second. Rain and thunder add to it.")
-                .defineInRange("maxSpeed", 12.0, 0.0, 64.0);
+                .defineInRange("maxSpeed", 32.0, 0.0, 64.0);
         SHIFT_MINUTES = builder.comment("Roughly how many minutes pass before the wind turns to a new direction and strength.")
                 .defineInRange("shiftMinutes", 10.0, 0.1, 1440.0);
         builder.pop();
@@ -48,9 +50,17 @@ public final class SailingConfig {
         HULL_LIFT = builder.comment("How hard a block of air inside a hull pushes up under water. A solid block pushes at 1.0.")
                 .defineInRange("lift", 1.0, 0.0, 100.0);
         LATERAL_DRAG = builder.comment("How hard water resists each block of the length of a keel, rudder or narrow hull moving sideways.",
-                        "Sable's own drag on a block under water is 1.7 on this scale, whichever way it moves. With 0, ships slip",
-                        "sideways as easily as they go forwards.")
+                        "Sable's own drag on a block under water is 1.7 on this scale, whichever way it moves. With 0, keels do nothing",
+                        "against slipping sideways.")
                 .defineInRange("lateralDrag", 8.0, 0.0, 100.0);
+        // Not down to nothing, as a ship that nothing slows down would be a hazard.
+        LENGTHWISE_DRAG = builder.comment("How much of Sable's own drag is left on a keel or hull at least twice as long as wide while it moves",
+                        "slowly along its length, either way. Stouter ones get less of the benefit. With 1, ships are as slow as in",
+                        "Sable itself.")
+                .defineInRange("lengthwiseDrag", 0.05, 0.01, 1.0);
+        FULL_DRAG_SPEED = builder.comment("How fast such a ship has to go for all of Sable's drag to be back, in blocks per second. Up to there, it",
+                        "grows along with the speed.")
+                .defineInRange("fullDragSpeed", 30.0, 0.1, 1000.0);
         FLOODING = builder.comment("How water gets into a hull and out again.",
                         "GRADUAL: a bit at a time, at the rates below.",
                         "INSTANT: all at once, which is less work for the server and for players' computers. A hull dries out as",

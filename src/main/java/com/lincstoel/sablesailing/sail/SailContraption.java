@@ -12,6 +12,8 @@ import com.simibubi.create.content.contraptions.render.ClientContraption;
 import com.simibubi.create.foundation.collision.CollisionList;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -23,6 +25,7 @@ import net.minecraft.core.Direction;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.Tag;
+import net.minecraft.network.chat.Component;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
@@ -42,11 +45,17 @@ public class SailContraption extends Contraption {
     /** From the winch to the sail. */
     private Direction facing = Direction.DOWN;
     private HoneyGlue honeyGlue;
+    /** The boxes of honey glue whose blocks have all been queued up while gathering the sail. */
+    private final Set<AABB> searchedHoneyGlue = new HashSet<>();
     /**
      * The glue on the winch, of either kind, which the sail has to stay out of. It is usually around the whole ship, so
      * there is no telling which of the wool in it is sail and which is hull.
      */
     private List<AABB> winchGlue = List.of();
+    /** The names of the blocks stuck to the sail that can't be part of one, and where the first of them is. */
+    private final Set<Component> incompatible = new LinkedHashSet<>();
+    @Nullable
+    private BlockPos firstIncompatible;
     /** The honey glue that came out of the world with the sail, as {@link #superglue} is for the other kind. */
     private final List<AABB> ownHoneyGlue = new ArrayList<>();
     private SailLayout layout;
@@ -85,6 +94,9 @@ public class SailContraption extends Contraption {
         if (!searchMovedStructure(level, touched, null)) {
             return false;
         }
+        if (firstIncompatible != null) {
+            throw SailAssemblyException.incompatibleBlocks(incompatible, firstIncompatible);
+        }
         if (blocks.values().stream().noneMatch(block -> SailBlocks.catchesWind(block.state()))) {
             throw SailAssemblyException.noSail();
         }
@@ -120,7 +132,13 @@ public class SailContraption extends Contraption {
         if (pos != null && !isAnchoringBlockAt(pos) && level.isLoaded(pos)) {
             BlockState state = level.getBlockState(pos);
             if (BlockMovementChecks.isMovementNecessary(state, level, pos) && !SailBlocks.isAllowed(state)) {
-                throw SailAssemblyException.notASail(pos, state);
+                // Carries on, to name all of them at once, but not through this one, which may lead to the whole ship.
+                incompatible.add(state.getBlock().getName());
+                if (firstIncompatible == null) {
+                    firstIncompatible = pos;
+                }
+                visited.add(frontier.poll());
+                return true;
             }
         }
         if (!super.moveBlock(level, forcedDirection, frontier, visited)) {
@@ -131,15 +149,28 @@ public class SailContraption extends Contraption {
             if (winchGlue.stream().anyMatch(box -> box.contains(center))) {
                 throw SailAssemblyException.gluedToWinch();
             }
-            for (Direction direction : Iterate.directions) {
-                BlockPos next = pos.relative(direction);
-                if (!visited.contains(next) && !isAnchoringBlockAt(next) && honeyGlue.joins(pos, next)
-                        && movementAllowed(level.getBlockState(next), level, next)) {
-                    frontier.add(next);
+            // Unlike super glue, a box of honey glue holds all that is in it, even what doesn't touch the rest.
+            for (AABB box : honeyGlue.holding(pos)) {
+                if (searchedHoneyGlue.add(box)) {
+                    for (BlockPos next : BlockPos.betweenClosed(BlockPos.containing(box.getMinPosition().add(0.5, 0.5, 0.5)),
+                            BlockPos.containing(box.getMaxPosition().subtract(0.5, 0.5, 0.5)))) {
+                        if (!visited.contains(next) && !isAnchoringBlockAt(next) && canBeGlued(level, next)) {
+                            frontier.add(next.immutable());
+                        }
+                    }
                 }
             }
         }
         return true;
+    }
+
+    /** Whether there is a block to pull in. One in an unloaded chunk counts, so that the search stops there and says so. */
+    private boolean canBeGlued(Level level, BlockPos pos) {
+        if (!level.isLoaded(pos)) {
+            return true;
+        }
+        BlockState state = level.getBlockState(pos);
+        return BlockMovementChecks.isMovementNecessary(state, level, pos) && movementAllowed(state, level, pos);
     }
 
     /** Another sail's rolls are passed over rather than pulled in. */

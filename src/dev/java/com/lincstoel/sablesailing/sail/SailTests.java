@@ -4,6 +4,7 @@ import com.lincstoel.sablesailing.SableSailing;
 import com.lincstoel.sablesailing.SailingRegistry;
 import com.lincstoel.sablesailing.flagpole.FlagpoleBlock;
 import com.lincstoel.sablesailing.flagpole.FlagpoleBlockEntity;
+import com.lincstoel.sablesailing.mixin.KineticEffectHandlerAccessor;
 import com.lincstoel.sablesailing.wind.Wind;
 import com.simibubi.create.AllBlocks;
 import com.simibubi.create.AllEntityTypes;
@@ -13,6 +14,7 @@ import com.simibubi.create.content.contraptions.bearing.MechanicalBearingBlockEn
 import com.simibubi.create.content.contraptions.bearing.SailBlock;
 import com.simibubi.create.content.contraptions.glue.SuperGlueEntity;
 import com.simibubi.create.content.kinetics.base.DirectionalAxisKineticBlock;
+import com.simibubi.create.content.kinetics.base.KineticBlockEntity;
 import com.simibubi.create.content.kinetics.motor.CreativeMotorBlock;
 import com.simibubi.create.foundation.blockEntity.behaviour.BlockEntityBehaviour;
 import com.simibubi.create.foundation.blockEntity.behaviour.scrollValue.ScrollValueBehaviour;
@@ -33,6 +35,7 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.gametest.framework.GameTestSequence;
+import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.contents.TranslatableContents;
 import net.minecraft.resources.ResourceLocation;
@@ -44,6 +47,7 @@ import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.DyeColor;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.item.context.UseOnContext;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
@@ -53,6 +57,8 @@ import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.BlockHitResult;
+import net.neoforged.fml.util.ObfuscationReflectionHelper;
 import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 import org.apache.commons.lang3.function.TriConsumer;
@@ -241,10 +247,79 @@ public final class SailTests {
         helper.setBlock(plank, Blocks.OAK_PLANKS);
         superGlue(helper, BOTTOM_RIGHT, plank);
         helper.startSequence().thenExecuteAfter(2, winch::assemble).thenExecute(() -> {
-            require(helper, winch.getLastAssemblyException() != null, "A sail with a plank in it was accepted");
+            requireError(helper, winch, "Cannot assemble sail, glued blocks contain incompatible blocks (Oak Planks)");
             requireEqual(helper, winch.getLastAssemblyException().getPosition(), helper.absolutePos(plank), "Blamed block");
             requireEqual(helper, count(helper, AllBlocks.SAIL.get()), SAIL_SIZE, "Sails left alone");
         }).thenSucceed();
+    }
+
+    @GameTest(template = ARENA)
+    public static void namesBlocksInSuperGlue(GameTestHelper helper) {
+        namesBlocksInGlue(helper, SailTests::superGlue);
+    }
+
+    @GameTest(template = ARENA)
+    public static void namesBlocksInHoneyGlue(GameTestHelper helper) {
+        namesBlocksInGlue(helper, SailTests::honeyGlue);
+    }
+
+    /** Each kind of block is named once, and only the first three kinds. */
+    private static void namesBlocksInGlue(GameTestHelper helper, TriConsumer<GameTestHelper, BlockPos, BlockPos> glue) {
+        HalyardWinchBlockEntity winch = placeSailAndWinch(helper);
+        List<Block> bad = List.of(Blocks.OAK_PLANKS, Blocks.OAK_PLANKS, Blocks.OAK_PLANKS, Blocks.STONE, Blocks.DIRT);
+        for (int i = 0; i < bad.size(); i++) {
+            helper.setBlock(BOTTOM_RIGHT.offset(-i, -1, 0), bad.get(i));
+        }
+        glue.accept(helper, TOP_LEFT, BOTTOM_RIGHT.below());
+        helper.startSequence().thenExecuteAfter(2, winch::assemble).thenExecute(() -> {
+            String error = error(winch);
+            List<String> names = List.of(error.substring(error.indexOf('(') + 1, error.length() - 1).split(", "));
+            require(helper, names.size() == 3 && names.containsAll(List.of("Oak Planks", "Stone", "Dirt")), "Named " + error);
+            helper.setBlock(BOTTOM_RIGHT.below(), Blocks.GLASS);
+            winch.assemble();
+            String longer = error(winch);
+            require(helper, longer.endsWith("...)") && longer.split(", ").length == 4, "Four kinds named as " + longer);
+        }).thenSucceed();
+    }
+
+    private static String error(HalyardWinchBlockEntity winch) {
+        AssemblyException error = winch.getLastAssemblyException();
+        return error == null ? "no error" : error.component.getString();
+    }
+
+    private static void requireError(GameTestHelper helper, HalyardWinchBlockEntity winch, String expected) {
+        requireEqual(helper, error(winch), expected, "Error");
+    }
+
+    /** A winch that can't take a sail flashes red once, as an overstressed block does, each time it is tried. */
+    @GameTest(template = ARENA)
+    public static void flashesWhenItFails(GameTestHelper helper) {
+        HalyardWinchBlockEntity winch = placeWinch(helper);
+        HolderLookup.Provider registries = helper.getLevel().registryAccess();
+        HalyardWinchBlockEntity client = new HalyardWinchBlockEntity(winch.getBlockPos(), winch.getBlockState());
+        helper.startSequence().thenExecuteAfter(2, () -> {
+            for (int attempt = 0; attempt < 2; attempt++) {
+                winch.assemble();
+                client.readClient(winch.getUpdateTag(registries), registries);
+                requireEqual(helper, flash(client), 1f, "Flash");
+                requireError(helper, client, "The winch isn't touching a sail");
+                setFlash(client, 0);
+                client.readClient(winch.getUpdateTag(registries), registries);
+                requireEqual(helper, flash(client), 0f, "Flash after a later update");
+            }
+        }).thenSucceed();
+    }
+
+    private static KineticEffectHandlerAccessor effects(HalyardWinchBlockEntity winch) {
+        return (KineticEffectHandlerAccessor) ObfuscationReflectionHelper.getPrivateValue(KineticBlockEntity.class, winch, "effects");
+    }
+
+    private static float flash(HalyardWinchBlockEntity winch) {
+        return effects(winch).sableSailing$overStressedEffect();
+    }
+
+    private static void setFlash(HalyardWinchBlockEntity winch, float effect) {
+        effects(winch).sableSailing$setOverStressedEffect(effect);
     }
 
     @GameTest(template = ARENA)
@@ -428,6 +503,54 @@ public final class SailTests {
         }).thenSucceed();
     }
 
+    /** A box of honey glue holds all that is in it, even wool that touches the rest only along an edge or not at all. */
+    @GameTest(template = ARENA, timeoutTicks = 200)
+    public static void honeyGlueJoinsAcrossGaps(GameTestHelper helper) {
+        BlockPos corner = WINCH.offset(1, -2, 0);
+        List<BlockPos> wool = List.of(new BlockPos(0, 2, 0), new BlockPos(1, 2, 0), new BlockPos(2, 2, 0),
+                new BlockPos(3, 1, 0), new BlockPos(0, 1, 1), new BlockPos(1, 1, 1), new BlockPos(2, 1, 1),
+                new BlockPos(0, 0, 0), new BlockPos(3, 0, 0), new BlockPos(1, 0, 1), new BlockPos(2, 0, 1));
+        wool.forEach(pos -> helper.setBlock(corner.offset(pos), Blocks.WHITE_WOOL));
+        fill(helper, WINCH.below(3), WINCH.below(), Blocks.SPRUCE_LOG.defaultBlockState());
+        honeyGlue(helper, corner, corner.offset(3, 2, 0));
+        honeyGlue(helper, corner.offset(0, 0, 1), corner.offset(2, 1, 1));
+        honeyGlue(helper, corner, corner.offset(0, 1, 1));
+        HalyardWinchBlockEntity winch = placeWinch(helper, Direction.EAST, false);
+        BlockPos motor = WINCH.north();
+        helper.startSequence().thenExecuteAfter(2, winch::assemble).thenExecute(() -> {
+            requireNoError(helper, winch);
+            requireEqual(helper, size(winch), wool.size(), "Sail size");
+            requireEqual(helper, count(helper, Blocks.SPRUCE_LOG), 3, "Mast");
+            requireEqual(helper, helper.getEntities(honeyGlueType()).size(), 0, "Glue left by a set sail");
+            helper.setBlock(motor, AllBlocks.CREATIVE_MOTOR.getDefaultState()
+                    .setValue(CreativeMotorBlock.FACING, Direction.SOUTH));
+            drive(helper.getLevel(), helper.absolutePos(motor), -FAST);
+        }).thenExecuteAfter(15, () -> {
+            require(helper, winch.isFurled(), "Not furled");
+            requireEqual(helper, count(helper, Blocks.WHITE_WOOL), 0, "Wool left in the world");
+            drive(helper.getLevel(), helper.absolutePos(motor), FAST);
+        }).thenExecuteAfter(15, () -> {
+            winch.unpackSail();
+            wool.forEach(pos -> helper.assertBlockPresent(Blocks.WHITE_WOOL, corner.offset(pos)));
+            requireEqual(helper, helper.getEntities(honeyGlueType()).size(), 3, "Glue put back");
+        }).thenSucceed();
+    }
+
+    /** What is in the sail's box is stuck to it, so a plank there is refused even if nothing joins it to the cloth. */
+    @GameTest(template = ARENA)
+    public static void rejectsOtherBlocksAcrossGapInHoneyGlue(GameTestHelper helper) {
+        fill(helper, TOP_LEFT, BOTTOM_RIGHT, sail());
+        BlockPos plank = BOTTOM_RIGHT.below(2);
+        helper.setBlock(plank, Blocks.OAK_PLANKS);
+        honeyGlue(helper, TOP_LEFT, plank);
+        HalyardWinchBlockEntity winch = placeWinch(helper);
+        helper.startSequence().thenExecuteAfter(2, winch::assemble).thenExecute(() -> {
+            requireError(helper, winch, "Cannot assemble sail, glued blocks contain incompatible blocks (Oak Planks)");
+            requireEqual(helper, winch.getLastAssemblyException().getPosition(), helper.absolutePos(plank), "Blamed block");
+            requireEqual(helper, count(helper, AllBlocks.SAIL.get()), SAIL_SIZE, "Sails left alone");
+        }).thenSucceed();
+    }
+
     /** The winch stands on the mast, with the sail at its side. */
     @GameTest(template = ARENA)
     public static void takesSailAtItsSide(GameTestHelper helper) {
@@ -479,6 +602,32 @@ public final class SailTests {
                     requireEqual(helper, count(helper, AllBlocks.SAIL.get()), SAIL_SIZE, "Sails put back");
                     requireEqual(helper, helper.getBlockState(BOTTOM_RIGHT), sail(), "Corner");
                 }).thenSucceed();
+    }
+
+    /** Power through the base works the same way round as through the shaft, and stops once the base is turned away from it. */
+    @GameTest(template = ARENA)
+    public static void turnsThroughItsBase(GameTestHelper helper) {
+        HalyardWinchBlockEntity winch = placeSailAndWinch(helper);
+        BlockPos motor = WINCH.above();
+        Player player = helper.makeMockPlayer(GameType.SURVIVAL);
+        helper.startSequence().thenExecuteAfter(2, winch::assemble).thenExecute(() -> {
+            helper.setBlock(motor, AllBlocks.CREATIVE_MOTOR.getDefaultState().setValue(CreativeMotorBlock.FACING, Direction.DOWN));
+            // A motor that faces down turns the other way from one that faces up.
+            drive(helper.getLevel(), helper.absolutePos(motor), FAST);
+        }).thenExecuteAfter(15, () -> {
+            requireEqual(helper, winch.getSpeed(), (float) -FAST, "Speed");
+            require(helper, winch.isFurled(), "Not furled; openness is " + winch.openness(1));
+            drive(helper.getLevel(), helper.absolutePos(motor), -FAST);
+        }).thenExecuteAfter(15, () -> {
+            requireEqual(helper, winch.openness(1), 1f, "Openness");
+            BlockPos pos = winch.getBlockPos();
+            HalyardWinchBlock block = SailingRegistry.HALYARD_WINCH.get();
+            block.onWrenched(winch.getBlockState(), new UseOnContext(helper.getLevel(), player, InteractionHand.MAIN_HAND,
+                    ItemStack.EMPTY, new BlockHitResult(pos.getCenter(), Direction.EAST, pos, false)));
+            require(helper, winch.getBlockState().getValue(BlockStateProperties.FACING).getAxis() == Direction.Axis.Z,
+                    "The wrench left it as " + winch.getBlockState());
+            requireEqual(helper, block.getRotationAxis(winch.getBlockState()), Direction.Axis.X, "Shaft");
+        }).thenExecuteAfter(3, () -> requireEqual(helper, winch.getSpeed(), 0f, "Speed with its base turned away")).thenSucceed();
     }
 
     /** Wool makes a thick roll above it; the plain sails beside it still make thin ones. */
@@ -861,11 +1010,17 @@ public final class SailTests {
 
     /** Launches a ship with its sail set and reports its speed after half a second of falling. */
     private static void sail(GameTestHelper helper, float heading, Consumer<Vector3d> check) {
-        placeSailAndWinch(helper);
+        launchAndSail(helper, placeSailAndWinch(helper), heading, check);
+    }
+
+    private static void launchAndSail(GameTestHelper helper, HalyardWinchBlockEntity ashore, float heading,
+            Consumer<Vector3d> check) {
         buildHull(helper);
         Ship[] ship = new Ship[1];
         blow(helper, heading);
-        helper.startSequence().thenExecuteAfter(2, () -> ship[0] = launch(helper))
+        // Set before launch, as a sail that is only glued to itself would be left behind.
+        helper.startSequence().thenExecuteAfter(2, ashore::assemble)
+                .thenExecuteAfter(2, () -> ship[0] = launch(helper))
                 .thenExecuteAfter(1, () -> ship[0].winch(helper).assemble())
                 .thenExecuteAfter(10, () -> {
                     Vector3d velocity = ship[0].velocity();
@@ -893,6 +1048,21 @@ public final class SailTests {
     public static void windEdgeOnDoesNot(GameTestHelper helper) {
         sail(helper, 90, velocity -> require(helper, Math.abs(velocity.x) < 0.05 && Math.abs(velocity.z) < 0.05,
                 "Should only fall, but moves at " + velocity));
+    }
+
+    /** Wool is thick, but it is only the edge of the sail that faces the wind. */
+    @GameTest(template = ARENA, batch = "wind_wool_edge")
+    public static void windEdgeOnDoesNotPushWool(GameTestHelper helper) {
+        placeWoolSail(helper, SailTests::superGlue);
+        launchAndSail(helper, placeWinch(helper), 90, velocity -> require(helper, Math.abs(velocity.x) < 0.05 && Math.abs(velocity.z) < 0.05,
+                "Should only fall, but moves at " + velocity));
+    }
+
+    @GameTest(template = ARENA, batch = "wind_wool")
+    public static void windPushesWool(GameTestHelper helper) {
+        placeWoolSail(helper, SailTests::superGlue);
+        launchAndSail(helper, placeWinch(helper), 0, velocity -> require(helper, velocity.z > 0.1 && Math.abs(velocity.x) < velocity.z / 10,
+                "Should be pushed south, but moves at " + velocity));
     }
 
     /** Seven seconds under sail on the water, with a raft wide enough to carry its sail. */

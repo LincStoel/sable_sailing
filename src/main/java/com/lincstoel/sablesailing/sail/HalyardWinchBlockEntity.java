@@ -3,6 +3,7 @@ package com.lincstoel.sablesailing.sail;
 import com.google.common.collect.ImmutableList;
 import com.lincstoel.sablesailing.SailingConfig;
 import com.lincstoel.sablesailing.SailingRegistry;
+import com.lincstoel.sablesailing.mixin.KineticEffectHandlerAccessor;
 import com.lincstoel.sablesailing.wind.Wind;
 import com.simibubi.create.AllSoundEvents;
 import com.simibubi.create.content.contraptions.AbstractContraptionEntity;
@@ -37,6 +38,7 @@ import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.HolderLookup;
+import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.sounds.SoundEvents;
@@ -86,6 +88,8 @@ public class HalyardWinchBlockEntity extends KineticBlockEntity
     private int windBlocks;
     @Nullable
     private AssemblyException lastException;
+    /** Whether the next update should have clients flash the winch. */
+    private boolean flashFailure;
 
     private ScrollValueBehaviour turns;
     @Nullable
@@ -169,14 +173,20 @@ public class HalyardWinchBlockEntity extends KineticBlockEntity
             }
             lastException = null;
         } catch (AssemblyException e) {
-            lastException = e;
-            sendData();
+            fail(e);
             return;
         }
         contraption.takeFromWorld(level);
         openness = 1;
         hoist(contraption);
         AllSoundEvents.CONTRAPTION_ASSEMBLE.playOnServer(level, worldPosition);
+    }
+
+    /** Says why the winch can't do as it was told, in the goggle tooltip and with a red flash. */
+    private void fail(AssemblyException reason) {
+        lastException = reason;
+        flashFailure = true;
+        notifyUpdate();
     }
 
     /** Takes charge of a furled sail whose winch was broken, if this one has been put in its place. */
@@ -306,8 +316,7 @@ public class HalyardWinchBlockEntity extends KineticBlockEntity
         if (shares.isEmpty()) {
             openness = JAMMED;
             if (lastException == null) {
-                lastException = SailAssemblyException.noRoom();
-                notifyUpdate();
+                fail(SailAssemblyException.noRoom());
             }
             return;
         }
@@ -572,6 +581,10 @@ public class HalyardWinchBlockEntity extends KineticBlockEntity
         tag.putInt("RollReach", rollReach);
         tag.putInt("WindBlocks", windBlocks);
         AssemblyException.write(tag, registries, lastException);
+        if (clientPacket && flashFailure) {
+            tag.putBoolean("FlashFailure", true);
+            flashFailure = false;
+        }
     }
 
     @Override
@@ -589,6 +602,11 @@ public class HalyardWinchBlockEntity extends KineticBlockEntity
         }
         if (clientPacket && state != State.SET) {
             sail = null;
+        }
+        if (clientPacket && tag.getBoolean("FlashFailure")) {
+            // What Create does to an overstressed block. Asking it to would flash green, as the winch isn't really one.
+            ((KineticEffectHandlerAccessor) effects).sableSailing$setOverStressedEffect(1);
+            effects.spawnEffect(ParticleTypes.SMOKE, 0.2f, 5);
         }
     }
 

@@ -33,8 +33,8 @@ import org.jetbrains.annotations.Nullable;
 import org.joml.Vector3d;
 
 /**
- * The water's resistance to a ship moving sideways. Sable's own drag is the same whichever way a ship goes, so without this
- * one goes wherever its sails push it, with or without a keel.
+ * The water's resistance to a ship moving sideways, and how easily it lets one slide lengthwise. Sable's own drag is the same
+ * whichever way a ship goes, so without this one goes wherever its sails push it, with or without a keel, and slowly.
  *
  * <p>Works on every ship, going by its shape alone. See {@link Keel} for what counts.
  */
@@ -66,16 +66,17 @@ public final class LateralDrag {
 
     public static void onPhysicsTick(ForgeSablePrePhysicsTickEvent event) {
         double strength = SailingConfig.LATERAL_DRAG.get();
+        double eased = ShipHull.DRAG * (1 - SailingConfig.LENGTHWISE_DRAG.get());
         ServerLevel level = event.getPhysicsSystem().getLevel();
         ServerSubLevelContainer ships = SubLevelContainer.getContainer(level);
-        if (strength <= 0 || ships == null) {
+        if (strength <= 0 && eased <= 0 || ships == null) {
             return;
         }
         for (ServerSubLevel ship : ships.getAllSubLevels()) {
             if (!ship.isRemoved()) {
                 LateralDrag drag = SHIPS.computeIfAbsent(ship, LateralDrag::new);
                 drag.update(level.getGameTime());
-                drag.push(RigidBodyHandle.of(ship), strength, event.getTimeStep());
+                drag.push(RigidBodyHandle.of(ship), strength, eased, event.getTimeStep());
             }
         }
     }
@@ -180,7 +181,12 @@ public final class LateralDrag {
 
     // Pushing
 
-    private void push(RigidBodyHandle body, double strength, double timeStep) {
+    /**
+     * @param strength the drag on a block's length of keel for each block per second that it moves sideways
+     * @param eased how much of Sable's drag on a block to take back off as it moves lengthwise, in the same way, for the
+     *              slowest ships. The faster it goes the less that is.
+     */
+    private void push(RigidBodyHandle body, double strength, double eased, double timeStep) {
         MassData mass = ship.getMassTracker();
         if (sections.isEmpty() || body == null || mass.isInvalid()) {
             return;
@@ -199,15 +205,53 @@ public final class LateralDrag {
         Vector3d turn = new Vector3d();
         Vector3d center = new Vector3d();
         double total = 0;
+        Vector3d slideImpulse = new Vector3d();
+        Vector3d slideTurn = new Vector3d();
+        double fullDragSpeed = SailingConfig.FULL_DRAG_SPEED.get();
         Vector3d arm = new Vector3d();
         Vector3d point = new Vector3d();
         Vector3d push = new Vector3d();
+        Vector3d across = new Vector3d();
+        Vector3d along = new Vector3d();
         for (Keel.Section section : sections) {
-            double wet = wetPart(section, sea, pose, climb, point);
+            pose.transformPosition(point.set(section.x(), section.y(), section.z()));
+            // A ship that leans has one side of each layer lower than the other.
+            double climbAcross = climb.x * section.acrossX() + climb.z * section.acrossZ();
+            double climbAlong = climb.x * section.acrossZ() - climb.z * section.acrossX();
+            double reach = (Math.abs(climb.y) + Math.abs(climbAcross) * section.width()
+                    + Math.abs(climbAlong) * section.length()) / 2;
+            double depth = sea.heightNear(point, reach) - point.y;
+            double wet = Math.clamp(depth / (2 * reach) + 0.5, 0, 1);
             if (wet <= 0) {
                 continue;
             }
             arm.set(section.x(), section.y(), section.z()).sub(mass.getCenterOfMass());
+
+            double draggedBlocks = 0;
+            double draggedOffset = 0;
+            if (eased > 0) {
+                pose.transformNormal(across.set(section.acrossX(), 0, section.acrossZ()));
+                pose.transformNormal(along.set(section.acrossZ(), 0, -section.acrossX()));
+                for (Keel.Strip strip : section.strips()) {
+                    double wetPart = wetPart(strip, depth, climbAcross, climbAlong);
+                    if (wetPart > 0) {
+                        double blocks = strip.slide() * Math.max(wetPart - dragless(sea, strip, point, across, along), 0);
+                        draggedBlocks += blocks;
+                        draggedOffset += blocks * strip.offset();
+                    }
+                }
+            }
+            if (draggedBlocks > 0) {
+                double offset = draggedOffset / draggedBlocks;
+                point.set(arm).add(section.acrossX() * offset, 0, section.acrossZ() * offset);
+                spin.cross(point, push).add(velocity);
+                double slide = push.x * section.acrossZ() - push.z * section.acrossX();
+                double size = eased * Math.max(1 - Math.abs(slide) / fullDragSpeed, 0) * draggedBlocks * slide * timeStep;
+                push.set(section.acrossZ() * size, 0, -section.acrossX() * size);
+                slideImpulse.add(push);
+                slideTurn.add(point.cross(push, push));
+            }
+
             spin.cross(arm, push).add(velocity);
             double slip = push.x * section.acrossX() + push.z * section.acrossZ();
             double size = -strength * section.grip() * wet * slip * timeStep;
@@ -217,27 +261,49 @@ public final class LateralDrag {
             total += Math.abs(size);
             turn.add(arm.cross(push, push));
         }
-        if (total == 0) {
-            return;
-        }
         double limit = limit(velocity, spin, impulse, turn, mass);
         impulse.mul(limit);
         turn.mul(limit);
-        // Not through the force group, as that would keep ships awake that have all but come to rest.
-        body.applyLinearAndAngularImpulse(impulse, turn, false);
-        if (ship.isTrackingIndividualQueuedForces() && impulse.length() > LEAST_SHOWN * mass.getMass() * timeStep) {
+        // Not through the force group, as that would keep ships awake that have all but come to rest. Sable doesn't show its own
+        // drag in the diagram, so neither is what is taken off it.
+        body.applyLinearAndAngularImpulse(slideImpulse.add(impulse), slideTurn.add(turn), false);
+        if (total > 0 && ship.isTrackingIndividualQueuedForces() && impulse.length() > LEAST_SHOWN * mass.getMass() * timeStep) {
             ship.getOrCreateQueuedForceGroup(SailingRegistry.LATERAL_DRAG_FORCE.get())
                     .recordPointForce(center.div(total).add(mass.getCenterOfMass()), impulse);
         }
     }
 
-    /** How much of a section is under water, from 0 to 1. */
-    private static double wetPart(Keel.Section section, Sea sea, Pose3d pose, Vector3d climb, Vector3d point) {
-        pose.transformPosition(point.set(section.x(), section.y(), section.z()));
-        // A ship that leans has one side of each layer lower than the other.
-        double reach = (Math.abs(climb.y) + Math.abs(climb.x * section.acrossX() + climb.z * section.acrossZ()) * section.width()
-                + Math.abs(climb.z * section.acrossX() - climb.x * section.acrossZ()) * section.length()) / 2;
-        return Math.clamp((sea.heightNear(point, reach) - point.y) / (2 * reach) + 0.5, 0, 1);
+    /**
+     * How much of a strip Sable drags on, from 0 to 1, going by its highest block. It may be more but is never less: taking
+     * off more drag than there is would push the ship along. To Sable, a block is as tall as ever when it leans.
+     *
+     * @param depth how far the middle of the section is below the sea
+     */
+    private static double wetPart(Keel.Strip strip, double depth, double climbAcross, double climbAlong) {
+        double highest = climbAcross * strip.offset() + Math.abs(climbAcross) * strip.reach() + Math.abs(climbAlong) * strip.run();
+        return Math.clamp(depth - highest + 0.5, 0, 1);
+    }
+
+    /**
+     * How much of a strip is in seagrass, coral or anything else under the sea that Sable doesn't drag in, from 0 to 1. Taking
+     * off drag there would push the ship along.
+     *
+     * @param middle where the middle of the strip's section is in the world
+     * @param across which way across the section is in the world
+     * @param along which way along it is
+     */
+    private static double dragless(Sea sea, Keel.Strip strip, Vector3d middle, Vector3d across, Vector3d along) {
+        double[] blocks = strip.blocks();
+        int count = 0;
+        for (int i = 0; i < blocks.length; i += 2) {
+            double out = blocks[i];
+            double on = blocks[i + 1];
+            if (sea.isDragless(middle.x + across.x * out + along.x * on, middle.y + across.y * out + along.y * on,
+                    middle.z + across.z * out + along.z * on)) {
+                count++;
+            }
+        }
+        return (double) count / strip.size();
     }
 
     /**
