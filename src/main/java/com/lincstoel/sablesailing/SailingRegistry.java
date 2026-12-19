@@ -34,9 +34,11 @@ import net.neoforged.bus.api.IEventBus;
 import net.neoforged.fml.event.lifecycle.FMLCommonSetupEvent;
 import net.neoforged.neoforge.capabilities.Capabilities;
 import net.neoforged.neoforge.capabilities.RegisterCapabilitiesEvent;
+import net.neoforged.neoforge.attachment.AttachmentType;
 import net.neoforged.neoforge.registries.DeferredBlock;
 import net.neoforged.neoforge.registries.DeferredHolder;
 import net.neoforged.neoforge.registries.DeferredRegister;
+import net.neoforged.neoforge.registries.NeoForgeRegistries;
 
 public final class SailingRegistry {
     /** Blocks a Halyard Winch may take in along with a sail, which the wind passes by. */
@@ -54,6 +56,8 @@ public final class SailingRegistry {
             DeferredRegister.create(CreateRegistries.CONTRAPTION_TYPE, SableSailing.MOD_ID);
     private static final DeferredRegister<ForceGroup> FORCE_GROUPS =
             DeferredRegister.create(ForceGroups.REGISTRY_KEY, SableSailing.MOD_ID);
+    private static final DeferredRegister<AttachmentType<?>> ATTACHMENTS =
+            DeferredRegister.create(NeoForgeRegistries.ATTACHMENT_TYPES, SableSailing.MOD_ID);
 
     public static final DeferredBlock<HalyardWinchBlock> HALYARD_WINCH = BLOCKS.registerBlock("halyard_winch",
             HalyardWinchBlock::new, BlockBehaviour.Properties.of().mapColor(MapColor.PODZOL).strength(1.5f, 6f)
@@ -109,6 +113,13 @@ public final class SailingRegistry {
             () -> new ForceGroup(Component.translatable("force_group.sable_sailing.lateral_drag"),
                     Component.translatable("force_group.sable_sailing.lateral_drag.description"), 0x2B4C9B, true));
 
+    /**
+     * How long the line of a bobber cast from a ship is, in blocks, once it has landed. Bobbers without one are fished
+     * as ever. Not saved, as bobbers aren't, and sent to clients by {@link com.lincstoel.sablesailing.fishing.TrollingLine}.
+     */
+    public static final DeferredHolder<AttachmentType<?>, AttachmentType<Float>> LINE_LENGTH =
+            ATTACHMENTS.register("line_length", () -> AttachmentType.builder(() -> 0f).build());
+
     static {
         ITEMS.registerSimpleBlockItem(HALYARD_WINCH);
         ITEMS.registerSimpleBlockItem(FLAGPOLE);
@@ -131,6 +142,7 @@ public final class SailingRegistry {
         TABS.register(modBus);
         CONTRAPTIONS.register(modBus);
         FORCE_GROUPS.register(modBus);
+        ATTACHMENTS.register(modBus);
         modBus.addListener(SailingRegistry::commonSetup);
         modBus.addListener(SailingRegistry::registerCapabilities);
     }

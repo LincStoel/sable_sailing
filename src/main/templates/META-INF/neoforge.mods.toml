@@ -16,6 +16,10 @@ config="${mod_id}.mixins.json"
 config="${mod_id}.sodium.mixins.json"
 requiredMods=["sodium"]
 
+[[mixins]]
+config="${mod_id}.starcatcher.mixins.json"
+requiredMods=["starcatcher"]
+
 [[dependencies."${mod_id}"]]
 modId="neoforge"
 type="required"
@@ -42,4 +46,12 @@ modId="create"
 type="required"
 versionRange="${create_version_range}"
 ordering="AFTER"
+side="BOTH"
+
+# Its rods troll behind ships too.
+[[dependencies."${mod_id}"]]
+modId="starcatcher"
+type="optional"
+versionRange="${starcatcher_version_range}"
+ordering="NONE"
 side="BOTH"

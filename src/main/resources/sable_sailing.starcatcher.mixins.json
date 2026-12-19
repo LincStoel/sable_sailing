@@ -1,0 +1,13 @@
+{
+  "required": false,
+  "minVersion": "0.8",
+  "package": "com.lincstoel.sablesailing.mixin.starcatcher",
+  "compatibilityLevel": "JAVA_21",
+  "mixins": [
+    "FishApiMixin",
+    "FishingBobEntityMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 0
+  }
+}

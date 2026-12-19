@@ -21,6 +21,15 @@ A furled sail becomes one long roll on the edge the winch is on, from one end of
 - A keel makes a ship lean more in a side wind, so build it wide or keep the weight low.
 - Create Aeronautics' Contraption Diagram shows it as Lateral Drag, next to Wind. If the wind's arrow is ahead of it, the bow turns away from the wind; if behind, into it. There is nothing to show while the ship lies still. The hull's diagram leaves out the forces on a rudder or sail that is on a Swivel Bearing.
 
+## Fishing
+
+**Fish from a ship and troll as you sail.** Cast a fishing rod from aboard a ship, and once the bobber lands, the line keeps that length. As the ship sails on, the line tows the bobber through the water behind it, and fish bite as they would anywhere else. Rods from [Starcatcher](https://modrinth.com/mod/starcatcher) troll too.
+
+- The line only pulls, never pushes: walk towards the bobber and the line goes slack.
+- It keeps its length for the rest of the cast, even if you step ashore. A rod cast from land fishes as it always has, unless you step aboard while the bobber is still in the water.
+- If the bobber catches on anything it is towed into, such as the shore, a rock, or the ship itself, the line snaps. Mind the line when you turn hard or fish over the bow.
+- Whatever you catch is thrown to you at the ship's speed, so it lands on deck rather than in the wake.
+
 ## Hulls
 
 **Put a Bilge Pump on a ship** and its hull keeps the sea out and floats on the air inside. The pump surveys the whole ship by itself, and again whenever the hull changes. Ships without one float on their blocks alone.
@@ -47,11 +56,12 @@ A furled sail becomes one long roll on the edge the winch is on, from one end of
 - NeoForge 21.1.264 or later
 - Sable 2.0.6 or later
 - Create 6.0.10 or later
+- Optional: Starcatcher 5.4 or later, whose rods troll too
 
 ## Development
 
 - `./gradlew build` builds the mod's jar into `build/libs/`.
-- `run-client.ps1` (or `./gradlew runClient`) launches the dev client, and `./gradlew runServer` a dev server. Both get Sable, Create and Create Aeronautics automatically.
+- `run-client.ps1` (or `./gradlew runClient`) launches the dev client, and `./gradlew runServer` a dev server. Both get Sable, Create and Create Aeronautics automatically, and Starcatcher along with the three mods it needs (LibTooltips, wd's Selling Bin and Fancy Tab Sections).
 - The client also gets Sodium, Iris, Colorwheel and the BSL shaders, which you turn on in Iris's shader pack menu. Run `./gradlew runClient -Pshaders=false` to go without them, as Sable draws ships differently then.
 - `./gradlew test` runs the unit tests, which don't need the game.
 - `./gradlew runGameTestServer` runs the GameTests in `src/dev`, which aren't part of the released jar.

@@ -79,6 +79,10 @@ val sableMod: Configuration by configurations.creating
 val createMod: Configuration by configurations.creating
 // Create Aeronautics is only run, never compiled against: it brings the Physics Assembler and honey glue.
 val aeronauticsMod: Configuration by configurations.creating
+// Starcatcher is compiled against, for the mixins that tow its bobbers, and run in the client and server along with the
+// mods it needs.
+val starcatcherMod: Configuration by configurations.creating
+val starcatcherLibs: Configuration by configurations.creating
 // Sodium, Iris and Colorwheel go into the client alone, along with BSL to look at things under. `-Pshaders=false` runs
 // it without them, as Sable draws ships and hides water differently then.
 val shaderMods: Configuration by configurations.creating
@@ -86,7 +90,7 @@ val shaderPack: Configuration by configurations.creating
 val shaders = providers.gradleProperty("shaders").getOrElse("true").toBoolean()
 
 configurations.compileOnly {
-    extendsFrom(sableMod, createMod)
+    extendsFrom(sableMod, createMod, starcatcherMod)
 }
 configurations.named(dev.compileOnlyConfigurationName) { extendsFrom(configurations.compileOnly.get()) }
 
@@ -94,6 +98,10 @@ dependencies {
     sableMod(modrinth("sable", "sable_version")) { isTransitive = false }
     createMod(modrinth("create", "create_version")) { isTransitive = false }
     aeronauticsMod(modrinth("create-aeronautics", "aeronautics_version")) { isTransitive = false }
+    starcatcherMod(modrinth("starcatcher", "starcatcher_version")) { isTransitive = false }
+    starcatcherLibs(modrinth("libtooltips", "libtooltips_version")) { isTransitive = false }
+    starcatcherLibs(modrinth("wds-selling-bin", "selling_bin_version")) { isTransitive = false }
+    starcatcherLibs(modrinth("fancytabsections", "fancytabsections_version")) { isTransitive = false }
     shaderMods(modrinth("sodium", "sodium_version")) { isTransitive = false }
     shaderMods(modrinth("iris", "iris_version")) { isTransitive = false }
     shaderMods(modrinth("colorwheel", "colorwheel_version")) { isTransitive = false }
@@ -148,6 +156,10 @@ for ((run, dir) in listOf("Client" to "run", "Server" to "run-server", "GameTest
         from(createMod) { rename { "create.jar" } }
         from(aeronauticsMod) { rename { "create-aeronautics.jar" } }
         into(layout.projectDirectory.dir("$dir/mods"))
+        if (run == "Client" || run == "Server") {
+            from(starcatcherMod) { rename { "starcatcher.jar" } }
+            from(starcatcherLibs) { rename("(libtooltips|wds-selling-bin|fancytabsections)-.*", "$1.jar") }
+        }
         if (run == "Client") {
             if (shaders) {
                 from(shaderMods) { rename("(sodium|iris|colorwheel)-.*", "$1.jar") }
@@ -181,6 +193,7 @@ val modMetadataProperties = listOf(
     "loader_version_range",
     "sable_version_range",
     "create_version_range",
+    "starcatcher_version_range",
     "mod_id",
     "mod_name",
     "mod_license",

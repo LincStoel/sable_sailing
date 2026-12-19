@@ -5,6 +5,7 @@
   "compatibilityLevel": "JAVA_21",
   "mixins": [
     "EntityMixin",
+    "FishingHookMixin",
     "LevelChunkMixin",
     "PlayerMixin",
     "ServerGamePacketListenerImplMixin"
