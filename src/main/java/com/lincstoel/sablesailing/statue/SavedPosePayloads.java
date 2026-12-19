@@ -154,17 +154,16 @@ public final class SavedPosePayloads {
     }
 
     private static void handleRequest(Request request, IPayloadContext context) {
-        if (context.player() instanceof ServerPlayer player) {
+        if (context.player() instanceof ServerPlayer player && SavedPoses.mayAsk(player.getUUID())) {
             SavedPoses.refresh(player.server);
             PacketDistributor.sendToPlayer(player, listing(player, request.model));
         }
     }
 
     private static void handleSave(Save save, IPayloadContext context) {
-        if (!(context.player() instanceof ServerPlayer player)) {
+        if (!(context.player() instanceof ServerPlayer player) || !SavedPoses.mayAsk(player.getUUID())) {
             return;
         }
-        // A file copied in by hand since the list was last asked for is a name taken too.
         SavedPoses.refresh(player.server);
         SavedPoses.Result result = mayPose(player, save.pos, save.pose)
                 ? SavedPoses.save(player, save.name, save.pose, save.replace) : SavedPoses.Result.FAILED;
@@ -183,7 +182,7 @@ public final class SavedPosePayloads {
     }
 
     private static void handleDelete(Delete delete, IPayloadContext context) {
-        if (context.player() instanceof ServerPlayer player) {
+        if (context.player() instanceof ServerPlayer player && SavedPoses.mayAsk(player.getUUID())) {
             SavedPose pose = SavedPoses.find(player.server, delete.key);
             boolean deleted = SavedPoses.delete(player, delete.key);
             PacketDistributor.sendToPlayer(player, new Deleted(delete.key, pose == null ? "" : pose.name(), deleted,
@@ -193,7 +192,7 @@ public final class SavedPosePayloads {
     }
 
     private static void handleUndo(Undo undo, IPayloadContext context) {
-        if (context.player() instanceof ServerPlayer player) {
+        if (context.player() instanceof ServerPlayer player && SavedPoses.mayAsk(player.getUUID())) {
             boolean restored = SavedPoses.undoDelete(player, undo.key);
             PacketDistributor.sendToPlayer(player, new Deleted(undo.key, "", false, restored));
             PacketDistributor.sendToPlayer(player, listing(player, undo.model));

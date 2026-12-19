@@ -3,9 +3,11 @@ package com.lincstoel.sablesailing.statue;
 import com.lincstoel.sablesailing.SableSailing;
 import com.lincstoel.sablesailing.SailingConfig;
 import java.io.IOException;
+import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -25,9 +27,10 @@ import org.jetbrains.annotations.Nullable;
 
 /**
  * The poses players have saved, one file each in the world's {@code generated/sable_sailing/poses} folder, named for
- * whoever saved it and what they called it. The folder is looked over each time a player asks for the list, as Create's
- * schematic table looks over its folder, so that a file put there or taken away by hand shows; only files that changed
- * are read again.
+ * whoever saved it and what they called it. The folder is looked over when a player asks for the list, at most once a
+ * second, as Create's schematic table looks over its folder, so that a file put there or taken away by hand shows; only
+ * files that changed are read again. A file named for some other pose than the one inside, as a copy made by hand, is
+ * left out, since the drawer deletes poses by the name their file should have.
  */
 public final class SavedPoses {
     /** How many poses one player may keep when the server config hasn't been read, as in a unit test. */
@@ -42,9 +45,23 @@ public final class SavedPoses {
     private record Kept(Path file, long modified, SavedPose pose) {
     }
 
+    /** How often the folder is looked over at most, however often players ask for the list. */
+    public static final long REFRESH_MILLIS = 1_000;
+    /** How many requests a player may send at once, and how soon after each they may send one more. */
+    public static final int REQUEST_BURST = 10;
+    public static final long REQUEST_MILLIS = 250;
+
     @Nullable
     private static MinecraftServer loadedFor;
+    private static long refreshedAt;
     private static final Map<String, Kept> poses = new HashMap<>();
+    /**
+     * Files in the folder that aren't poses the drawer can show, with when each was last changed, so that they are read
+     * again only when changed: ones that can't be read, and ones named for some other pose than the one inside.
+     */
+    private static final Map<Path, Long> rejected = new HashMap<>();
+    /** When each player may next send a request, as far as their budget goes. */
+    private static final Map<UUID, Long> requestBudgets = new HashMap<>();
 
     private SavedPoses() {
     }
@@ -60,8 +77,30 @@ public final class SavedPoses {
     /** Reads the folder again when next wanted. */
     public static void forget() {
         loadedFor = null;
+        refreshedAt = 0;
         poses.clear();
+        rejected.clear();
         deleted.clear();
+        requestBudgets.clear();
+    }
+
+    /**
+     * Whether a player's request about saved poses is answered: a few at once, then one every
+     * {@link #REQUEST_MILLIS}, so that a client sending them as fast as it can doesn't keep the server busy. The drawer
+     * sends far fewer.
+     */
+    public static boolean mayAsk(UUID player) {
+        return mayAsk(player, Util.getMillis());
+    }
+
+    static boolean mayAsk(UUID player, long now) {
+        // When the budget would be full again: each request answered moves it on.
+        long full = Math.max(requestBudgets.getOrDefault(player, now), now);
+        if (full - now > (REQUEST_BURST - 1) * REQUEST_MILLIS) {
+            return false;
+        }
+        requestBudgets.put(player, full + REQUEST_MILLIS);
+        return true;
     }
 
     public static int maxPerPlayer() {
@@ -70,31 +109,53 @@ public final class SavedPoses {
 
     private static Map<String, Kept> poses(MinecraftServer server) {
         if (loadedFor != server) {
-            loadedFor = server;
-            refresh(server);
+            reload(server);
         }
         return poses;
     }
 
-    /** Looks over the folder for files added, changed or taken away since it was last read. */
+    /**
+     * Looks over the folder for files added, changed or taken away since it was last read, unless it was looked over
+     * just now.
+     */
     public static void refresh(MinecraftServer server) {
-        if (loadedFor != server) {
-            loadedFor = server;
+        if (loadedFor != server || Util.getMillis() - refreshedAt >= REFRESH_MILLIS) {
+            reload(server);
         }
+    }
+
+    private static void reload(MinecraftServer server) {
+        loadedFor = server;
+        refreshedAt = Util.getMillis();
         Path directory = directory(server);
         Map<String, Kept> found = new HashMap<>();
+        Map<Path, Long> foundRejected = new HashMap<>();
         if (Files.isDirectory(directory)) {
             try (DirectoryStream<Path> files = Files.newDirectoryStream(directory, "*.nbt")) {
                 for (Path file : files) {
                     String name = file.getFileName().toString();
                     String key = name.substring(0, name.length() - ".nbt".length()).toLowerCase(Locale.ROOT);
                     long modified = Files.getLastModifiedTime(file).toMillis();
+                    Long rejectedAt = rejected.get(file);
+                    if (rejectedAt != null && rejectedAt == modified) {
+                        foundRejected.put(file, modified);
+                        continue;
+                    }
                     Kept kept = poses.get(key);
                     if (kept == null || kept.modified != modified || !kept.file.equals(file)) {
                         kept = read(file, modified);
                     }
+                    // Deleting and putting back go by the key the drawer is given, so the file must be named for it.
+                    if (kept != null && !kept.pose.key().equals(key)) {
+                        SableSailing.LOGGER.warn("{} holds {}'s pose {}, so it would be named {}.nbt; it is left out",
+                                file, kept.pose.owner(), kept.pose.name(),
+                                SavedPose.fileName(kept.pose.owner(), kept.pose.name()));
+                        kept = null;
+                    }
                     if (kept != null) {
                         found.put(key, kept);
+                    } else {
+                        foundRejected.put(file, modified);
                     }
                 }
             } catch (IOException error) {
@@ -104,6 +165,8 @@ public final class SavedPoses {
         }
         poses.clear();
         poses.putAll(found);
+        rejected.clear();
+        rejected.putAll(foundRejected);
     }
 
     @Nullable
@@ -158,8 +221,14 @@ public final class SavedPoses {
             return Result.FAILED;
         }
         Map<String, Kept> poses = poses(server);
-        Kept existing = findOwnKept(poses, ownerId, name);
         String key = SavedPose.key(owner, name);
+        Path directory = directory(server);
+        Path file = directory.resolve(SavedPose.fileName(owner, name) + ".nbt");
+        // A file put there since the folder was last looked over, which it is looked over again for.
+        if (!poses.containsKey(key) && !rejected.containsKey(file) && Files.exists(file)) {
+            reload(server);
+        }
+        Kept existing = findOwnKept(poses, ownerId, name);
         Kept atKey = poses.get(key);
         // Another player whose name comes out the same in a file name, as only an offline server allows.
         if (atKey != null && !atKey.pose.ownerId().equals(ownerId)) {
@@ -172,8 +241,6 @@ public final class SavedPoses {
             return Result.TOO_MANY;
         }
         SavedPose saved = new SavedPose(name, owner, ownerId, pose);
-        Path directory = directory(server);
-        Path file = directory.resolve(SavedPose.fileName(owner, name) + ".nbt");
         // The name's characters can't leave the folder, but it costs nothing to be sure, as Create does for schematics.
         if (!file.normalize().startsWith(directory) || !file.normalize().getParent().equals(directory)) {
             SableSailing.LOGGER.warn("{} tried to save a pose outside the folder: {}", owner, name);
@@ -182,14 +249,24 @@ public final class SavedPoses {
         try {
             Files.createDirectories(directory);
             if (existing == null && Files.exists(file)) {
-                return Result.TAKEN;
+                // A file there that isn't a pose the drawer shows, as one cut short by a crash: the screen asks
+                // whether to replace it, without a picture, and it is kept beside the new one in case it matters.
+                if (!replace || atKey != null) {
+                    return Result.TAKEN;
+                }
+                Path aside = file.resolveSibling(file.getFileName() + ".unreadable");
+                Files.move(file, aside, StandardCopyOption.REPLACE_EXISTING);
+                rejected.remove(file);
+                SableSailing.LOGGER.warn("{} replaced {}, which wasn't a pose that could be read; it is now {}", owner,
+                        file.getFileName(), aside.getFileName());
             }
+            Path written = writeAside(saved, file);
             if (existing != null) {
-                // Taken away first, so that a name changed only in case renames the file too.
+                // Taken away before the new one is moved in, so that a name changed only in case renames the file.
                 Files.deleteIfExists(existing.file);
                 poses.values().remove(existing);
             }
-            NbtIo.writeCompressed(saved.save(), file);
+            moveIn(written, file);
             poses.put(key, new Kept(file, Files.getLastModifiedTime(file).toMillis(), saved));
         } catch (IOException error) {
             SableSailing.LOGGER.warn("Couldn't save the pose {}", file, error);
@@ -198,6 +275,24 @@ public final class SavedPoses {
         SableSailing.LOGGER.info("{} {} the {} pose {}", owner, existing == null ? "saved" : "replaced",
                 pose.model().getSerializedName(), file.getFileName());
         return Result.SAVED;
+    }
+
+    /**
+     * Writes a pose to a file beside the one it is for, which {@link #moveIn} then puts in its place whole, so that a
+     * crash while writing leaves the old file, or none, rather than half of one.
+     */
+    private static Path writeAside(SavedPose pose, Path file) throws IOException {
+        Path temporary = file.resolveSibling(file.getFileName() + ".tmp");
+        NbtIo.writeCompressed(pose.save(), temporary);
+        return temporary;
+    }
+
+    private static void moveIn(Path temporary, Path file) throws IOException {
+        try {
+            Files.move(temporary, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+        } catch (AtomicMoveNotSupportedException error) {
+            Files.move(temporary, file, StandardCopyOption.REPLACE_EXISTING);
+        }
     }
 
     /** A player's own pose by this name, whatever its letter case, or null. */
@@ -291,7 +386,7 @@ public final class SavedPoses {
         }
         try {
             Files.createDirectories(gone.kept.file.getParent());
-            NbtIo.writeCompressed(gone.kept.pose.save(), gone.kept.file);
+            moveIn(writeAside(gone.kept.pose, gone.kept.file), gone.kept.file);
             poses.put(key, new Kept(gone.kept.file, Files.getLastModifiedTime(gone.kept.file).toMillis(),
                     gone.kept.pose));
         } catch (IOException error) {

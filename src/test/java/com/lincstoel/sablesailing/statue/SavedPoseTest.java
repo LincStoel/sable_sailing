@@ -52,4 +52,38 @@ class SavedPoseTest {
         noOwner.remove("OwnerId");
         assertNull(SavedPose.load(noOwner));
     }
+
+    @Test
+    void aFileWithANameOrOwnerTheGameWouldntSaveReadsAsNothing() {
+        CompoundTag longName = new SavedPose("Wave", "Steve", UUID.randomUUID(), FigurePose.standing()).save();
+        longName.putString("Name", "x".repeat(200));
+        assertNull(SavedPose.load(longName));
+        CompoundTag badName = new SavedPose("Wave", "Steve", UUID.randomUUID(), FigurePose.standing()).save();
+        badName.putString("Name", "../Wave");
+        assertNull(SavedPose.load(badName));
+        CompoundTag longOwner = new SavedPose("Wave", "Steve", UUID.randomUUID(), FigurePose.standing()).save();
+        longOwner.putString("Owner", "x".repeat(SavedPose.MAX_OWNER_LENGTH + 1));
+        assertNull(SavedPose.load(longOwner));
+        CompoundTag noOwner = new SavedPose("Wave", "Steve", UUID.randomUUID(), FigurePose.standing()).save();
+        noOwner.putString("Owner", "");
+        assertNull(SavedPose.load(noOwner));
+    }
+
+    @Test
+    void aPlayerAskingTooFastIsAnsweredOnlyAsTheirBudgetAllows() {
+        UUID player = UUID.randomUUID();
+        long now = 1_000_000;
+        for (int i = 0; i < SavedPoses.REQUEST_BURST; i++) {
+            assertTrue(SavedPoses.mayAsk(player, now), "Request " + i);
+        }
+        assertFalse(SavedPoses.mayAsk(player, now));
+        assertTrue(SavedPoses.mayAsk(UUID.randomUUID(), now), "Another player's budget was spent");
+        assertTrue(SavedPoses.mayAsk(player, now + SavedPoses.REQUEST_MILLIS));
+        assertFalse(SavedPoses.mayAsk(player, now + SavedPoses.REQUEST_MILLIS));
+        // Waiting long enough fills the budget again.
+        long later = now + 100 * SavedPoses.REQUEST_MILLIS;
+        for (int i = 0; i < SavedPoses.REQUEST_BURST; i++) {
+            assertTrue(SavedPoses.mayAsk(player, later), "Request " + i + " later");
+        }
+    }
 }

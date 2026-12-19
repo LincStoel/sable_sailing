@@ -12,6 +12,8 @@ import org.jetbrains.annotations.Nullable;
  */
 public record SavedPose(String name, String owner, UUID ownerId, FigurePose pose) {
     public static final int MAX_NAME_LENGTH = 32;
+    /** Far longer than any player's name, but short enough to send. */
+    public static final int MAX_OWNER_LENGTH = 64;
     /** Besides letters and digits, what a name may have: nothing a file name can't. */
     private static final String PUNCTUATION = " -_'!&(),";
 
@@ -57,17 +59,24 @@ public record SavedPose(String name, String owner, UUID ownerId, FigurePose pose
         return tag;
     }
 
-    /** The pose kept in a file, or null if it isn't one. */
+    /**
+     * The pose kept in a file, or null if it isn't one, or has a name or owner that the game wouldn't have saved, as a
+     * file made by hand might: one too long to send would cut off whoever opened the drawer.
+     */
     @Nullable
     public static SavedPose load(CompoundTag tag) {
         if (!tag.contains("Name", Tag.TAG_STRING) || !tag.contains("Owner", Tag.TAG_STRING) || !tag.hasUUID("OwnerId")
                 || !tag.contains("Pose", Tag.TAG_COMPOUND)) {
             return null;
         }
+        String owner = tag.getString("Owner");
+        if (!isValidName(tag.getString("Name")) || owner.isEmpty() || owner.length() > MAX_OWNER_LENGTH) {
+            return null;
+        }
         FigurePose pose = FigurePose.load(tag.getCompound("Pose"));
         if (!pose.isFinite()) {
             return null;
         }
-        return new SavedPose(tag.getString("Name"), tag.getString("Owner"), tag.getUUID("OwnerId"), pose);
+        return new SavedPose(tag.getString("Name"), owner, tag.getUUID("OwnerId"), pose);
     }
 }

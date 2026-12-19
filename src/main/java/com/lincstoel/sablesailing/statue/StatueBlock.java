@@ -27,7 +27,9 @@ import net.minecraft.world.level.block.BaseEntityBlock;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.EntityBlock;
+import net.minecraft.world.level.block.Mirror;
 import net.minecraft.world.level.block.RenderShape;
+import net.minecraft.world.level.block.Rotation;
 import net.minecraft.world.level.block.SoundType;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
@@ -118,6 +120,17 @@ public class StatueBlock extends BaseEntityBlock implements IWrenchable {
             pose.setYaw(FigureRig.placedYaw(facing, new Vector3f((float) look.x, 0, (float) look.z)));
             statue.setPose(pose);
         }
+    }
+
+    /** Turned with whatever it stands in, as in a rotated paste or a bearing, so that its blocks still find each other. */
+    @Override
+    protected BlockState rotate(BlockState state, Rotation rotation) {
+        return state.setValue(FACING, rotation.rotate(state.getValue(FACING)));
+    }
+
+    @Override
+    protected BlockState mirror(BlockState state, Mirror mirror) {
+        return state.rotate(mirror.getRotation(state.getValue(FACING)));
     }
 
     /** Every block of the statue goes when any does. */
