@@ -1,5 +1,11 @@
 package com.lincstoel.sablesailing;
 
+import com.lincstoel.sablesailing.statue.FigurePose;
+import com.lincstoel.sablesailing.statue.StatueBlock;
+import com.lincstoel.sablesailing.statue.StatueBlockEntity;
+import com.lincstoel.sablesailing.statue.StatueItem;
+import com.lincstoel.sablesailing.statue.StatueModel;
+import com.lincstoel.sablesailing.statue.StatueRecipes;
 import com.lincstoel.sablesailing.flagpole.FlagpoleBlock;
 import com.lincstoel.sablesailing.flagpole.FlagpoleBlockEntity;
 import com.lincstoel.sablesailing.hull.BilgePumpBlock;
@@ -18,24 +24,30 @@ import com.simibubi.create.api.stress.BlockStressValues;
 import dev.ryanhcode.sable.api.physics.force.ForceGroup;
 import dev.ryanhcode.sable.api.physics.force.ForceGroups;
 import net.minecraft.core.Direction;
+import net.minecraft.core.component.DataComponentType;
 import net.minecraft.core.registries.Registries;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.tags.TagKey;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.MobCategory;
 import net.minecraft.world.item.CreativeModeTab;
+import net.minecraft.world.item.crafting.RecipeSerializer;
+import net.minecraft.world.item.crafting.SimpleCraftingRecipeSerializer;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.SoundType;
 import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.state.BlockBehaviour;
 import net.minecraft.world.level.material.MapColor;
+import net.minecraft.world.level.material.PushReaction;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.fml.event.lifecycle.FMLCommonSetupEvent;
 import net.neoforged.neoforge.capabilities.Capabilities;
 import net.neoforged.neoforge.capabilities.RegisterCapabilitiesEvent;
 import net.neoforged.neoforge.attachment.AttachmentType;
 import net.neoforged.neoforge.registries.DeferredBlock;
+import net.neoforged.neoforge.network.codec.NeoForgeStreamCodecs;
 import net.neoforged.neoforge.registries.DeferredHolder;
 import net.neoforged.neoforge.registries.DeferredRegister;
 import net.neoforged.neoforge.registries.NeoForgeRegistries;
@@ -50,6 +62,10 @@ public final class SailingRegistry {
             DeferredRegister.create(Registries.BLOCK_ENTITY_TYPE, SableSailing.MOD_ID);
     private static final DeferredRegister<EntityType<?>> ENTITIES =
             DeferredRegister.create(Registries.ENTITY_TYPE, SableSailing.MOD_ID);
+    private static final DeferredRegister.DataComponents COMPONENTS =
+            DeferredRegister.createDataComponents(Registries.DATA_COMPONENT_TYPE, SableSailing.MOD_ID);
+    private static final DeferredRegister<RecipeSerializer<?>> RECIPE_SERIALIZERS =
+            DeferredRegister.create(Registries.RECIPE_SERIALIZER, SableSailing.MOD_ID);
     private static final DeferredRegister<CreativeModeTab> TABS =
             DeferredRegister.create(Registries.CREATIVE_MODE_TAB, SableSailing.MOD_ID);
     private static final DeferredRegister<ContraptionType> CONTRAPTIONS =
@@ -68,6 +84,10 @@ public final class SailingRegistry {
     public static final DeferredBlock<BilgePumpBlock> BILGE_PUMP = BLOCKS.registerBlock("bilge_pump",
             BilgePumpBlock::new, BlockBehaviour.Properties.of().mapColor(MapColor.COLOR_ORANGE).strength(2f, 6f)
                     .sound(SoundType.COPPER).noOcclusion());
+    /** A posable figure on a platform, two blocks tall. Pistons can't move it, as they would split it in two. */
+    public static final DeferredBlock<StatueBlock> STATUE = BLOCKS.registerBlock("statue",
+            StatueBlock::new, BlockBehaviour.Properties.of().mapColor(MapColor.STONE).strength(1.5f, 6f)
+                    .sound(SoundType.STONE).noOcclusion().pushReaction(PushReaction.BLOCK));
     /** A rolled-up stretch of sail. Only a winch places it, so it has no item. */
     public static final DeferredBlock<FurledSailBlock> FURLED_SAIL = BLOCKS.registerBlock("furled_sail",
             FurledSailBlock::new, BlockBehaviour.Properties.of().mapColor(MapColor.WOOL).strength(0.8f)
@@ -91,6 +111,29 @@ public final class SailingRegistry {
     public static final DeferredHolder<BlockEntityType<?>, BlockEntityType<BilgePumpBlockEntity>> BILGE_PUMP_BE =
             BLOCK_ENTITIES.register("bilge_pump", () -> BlockEntityType.Builder
                     .of(BilgePumpBlockEntity::new, BILGE_PUMP.get()).build(null));
+
+    public static final DeferredHolder<BlockEntityType<?>, BlockEntityType<StatueBlockEntity>> STATUE_BE =
+            BLOCK_ENTITIES.register("statue", () -> BlockEntityType.Builder
+                    .of(StatueBlockEntity::new, STATUE.get()).build(null));
+
+    /** The pose a statue item keeps from when it was broken, without which way it faced. */
+    public static final DeferredHolder<DataComponentType<?>, DataComponentType<FigurePose>> FIGURE_POSE =
+            COMPONENTS.registerComponentType("figure_pose", builder -> builder
+                    .persistent(CompoundTag.CODEC.xmap(FigurePose::load, FigurePose::save))
+                    .networkSynchronized(FigurePose.STREAM_CODEC));
+
+    /** What a statue item is carved as, switched at a stonecutter; a player's when it is absent. */
+    public static final DeferredHolder<DataComponentType<?>, DataComponentType<StatueModel>> STATUE_MODEL =
+            COMPONENTS.registerComponentType("statue_model", builder -> builder
+                    .persistent(StatueModel.CODEC)
+                    .networkSynchronized(NeoForgeStreamCodecs.enumCodec(StatueModel.class)));
+
+    public static final DeferredHolder<RecipeSerializer<?>, SimpleCraftingRecipeSerializer<StatueRecipes.Copying>>
+            STATUE_COPYING = RECIPE_SERIALIZERS.register("statue_copying",
+                    () -> new SimpleCraftingRecipeSerializer<>(StatueRecipes.Copying::new));
+    public static final DeferredHolder<RecipeSerializer<?>, SimpleCraftingRecipeSerializer<StatueRecipes.Clearing>>
+            STATUE_CLEARING = RECIPE_SERIALIZERS.register("statue_clearing",
+                    () -> new SimpleCraftingRecipeSerializer<>(StatueRecipes.Clearing::new));
 
     // The same numbers as Create's own stationary contraptions.
     public static final DeferredHolder<EntityType<?>, EntityType<SailContraptionEntity>> SAIL_ENTITY =
@@ -124,6 +167,7 @@ public final class SailingRegistry {
         ITEMS.registerSimpleBlockItem(HALYARD_WINCH);
         ITEMS.registerSimpleBlockItem(FLAGPOLE);
         ITEMS.registerSimpleBlockItem(BILGE_PUMP);
+        ITEMS.registerItem("statue", properties -> new StatueItem(STATUE.get(), properties));
         TABS.register("main", () -> CreativeModeTab.builder()
                 .title(Component.translatable("itemGroup.sable_sailing"))
                 .icon(() -> HALYARD_WINCH.toStack())
@@ -131,6 +175,7 @@ public final class SailingRegistry {
                     output.accept(HALYARD_WINCH);
                     output.accept(FLAGPOLE);
                     output.accept(BILGE_PUMP);
+                    output.accept(STATUE);
                 }).build());
     }
 
@@ -138,6 +183,8 @@ public final class SailingRegistry {
         BLOCKS.register(modBus);
         ITEMS.register(modBus);
         BLOCK_ENTITIES.register(modBus);
+        COMPONENTS.register(modBus);
+        RECIPE_SERIALIZERS.register(modBus);
         ENTITIES.register(modBus);
         TABS.register(modBus);
         CONTRAPTIONS.register(modBus);

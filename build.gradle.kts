@@ -48,6 +48,14 @@ neoForge {
             gameDirectory = layout.projectDirectory.dir("run-server")
             programArgument("--nogui")
         }
+        // Plays the game by itself to look at what the GameTests can't: see ClientHarness in src/dev.
+        register("clientHarness") {
+            client()
+            gameDirectory = layout.projectDirectory.dir("run-harness")
+            systemProperty("sable_sailing.harness", "true")
+            // The same size every time, so that screenshots can be compared.
+            programArguments.addAll("--width", "1280", "--height", "720")
+        }
         // Runs every GameTest, then exits with the number that failed.
         register("gameTestServer") {
             type = "gameTestServer"
@@ -88,6 +96,8 @@ val starcatcherLibs: Configuration by configurations.creating
 val shaderMods: Configuration by configurations.creating
 val shaderPack: Configuration by configurations.creating
 val shaders = providers.gradleProperty("shaders").getOrElse("true").toBoolean()
+// The client harness goes without them unless `-PharnessShaders=true`, so that what it draws is vanilla's.
+val harnessShaders = providers.gradleProperty("harnessShaders").getOrElse("false").toBoolean()
 
 configurations.compileOnly {
     extendsFrom(sableMod, createMod, starcatcherMod)
@@ -148,7 +158,14 @@ val removeShaderMods = tasks.register<Delete>("removeShaderMods") {
 
 // Adds the dev mods to the run's mods folder before each run. A copy rather than a sync, so other mods dropped in by
 // hand for play-testing are left alone. They go by fixed names, so a version bump replaces the old jar.
-for ((run, dir) in listOf("Client" to "run", "Server" to "run-server", "GameTestServer" to "run-gametest")) {
+val removeHarnessShaderMods = tasks.register<Delete>("removeHarnessShaderMods") {
+    group = "mod development"
+    description = "Takes Sodium, Iris and Colorwheel back out of run-harness/mods."
+    delete(listOf("sodium", "iris", "colorwheel").map { layout.projectDirectory.file("run-harness/mods/$it.jar") })
+}
+
+for ((run, dir) in listOf("Client" to "run", "Server" to "run-server", "GameTestServer" to "run-gametest",
+        "ClientHarness" to "run-harness")) {
     val copy = tasks.register<Copy>("copy${run}DevMods") {
         group = "mod development"
         description = "Copies Sable, Create and Create Aeronautics into $dir/mods."
@@ -168,6 +185,13 @@ for ((run, dir) in listOf("Client" to "run", "Server" to "run-server", "GameTest
                 dependsOn(removeShaderMods)
             }
         }
+        if (run == "ClientHarness") {
+            if (harnessShaders) {
+                from(shaderMods) { rename("(sodium|iris|colorwheel)-.*", "$1.jar") }
+            } else {
+                dependsOn(removeHarnessShaderMods)
+            }
+        }
     }
     // The prepare task rather than the run task, so runs started from the IDE get it too.
     tasks.matching { it.name == "prepare${run}Run" }.configureEach {
@@ -183,6 +207,44 @@ val clearTestWorld = tasks.register<Delete>("clearGameTestWorld") {
 }
 tasks.matching { it.name == "prepareGameTestServerRun" }.configureEach {
     dependsOn(clearTestWorld)
+}
+
+// The client harness starts from a new world each time, with settings that let it run unattended: no first-launch
+// screens, no pausing when another window is in front, no sound, and the GUI scale its screenshots expect.
+val harnessDir = layout.projectDirectory.dir("run-harness")
+val prepareHarness = tasks.register("prepareClientHarness") {
+    group = "mod development"
+    description = "Clears the client harness's last world, screenshots and results, and sets its options."
+    val dir = harnessDir.asFile
+    doLast {
+        listOf("saves", "screenshots", "harness").forEach { dir.resolve(it).deleteRecursively() }
+        dir.mkdirs()
+        dir.resolve("options.txt").writeText(
+            listOf(
+                "onboardAccessibility:false", "pauseOnLostFocus:false", "guiScale:3", "renderDistance:8",
+                "soundCategory_master:0.0", "narrator:0", "tutorialStep:none", "skipMultiplayerWarning:true",
+                "joinedFirstServer:true", "fullscreen:false",
+            ).joinToString("\n", postfix = "\n")
+        )
+    }
+}
+tasks.matching { it.name == "prepareClientHarnessRun" }.configureEach {
+    dependsOn(prepareHarness)
+}
+// Fails the run if any of the harness's checks did, or it never finished.
+tasks.matching { it.name == "runClientHarness" }.configureEach {
+    val results = harnessDir.file("harness/results.txt").asFile
+    doLast {
+        if (!results.exists()) {
+            throw GradleException("The client harness wrote no results to $results")
+        }
+        val lines = results.readLines()
+        lines.forEach { println(it) }
+        val failed = lines.count { it.startsWith("FAIL") }
+        if (failed > 0) {
+            throw GradleException("$failed of the client harness's checks failed; see $results")
+        }
+    }
 }
 
 val modMetadataProperties = listOf(

@@ -2,6 +2,10 @@ package com.lincstoel.sablesailing;
 
 import com.lincstoel.sablesailing.fishing.TrollingLine;
 import com.lincstoel.sablesailing.fishing.TrollingLinePayload;
+import com.lincstoel.sablesailing.statue.FigurePosePayload;
+import com.lincstoel.sablesailing.statue.SavedPosePayloads;
+import com.lincstoel.sablesailing.statue.SavedPoses;
+import com.lincstoel.sablesailing.statue.StatueRecipes;
 import com.lincstoel.sablesailing.hull.LateralDrag;
 import com.lincstoel.sablesailing.hull.ShipHull;
 import com.lincstoel.sablesailing.wind.WindCommand;
@@ -24,6 +28,8 @@ public final class SableSailing {
     public SableSailing(IEventBus modBus, ModContainer container) {
         SailingRegistry.register(modBus);
         modBus.addListener(WindPayload::register);
+        modBus.addListener(FigurePosePayload::register);
+        modBus.addListener(SavedPosePayloads::register);
         modBus.addListener(TrollingLinePayload::register);
         NeoForge.EVENT_BUS.addListener(Wind::onServerTick);
         NeoForge.EVENT_BUS.addListener(Wind::onPlayerJoin);
@@ -33,6 +39,8 @@ public final class SableSailing {
         NeoForge.EVENT_BUS.addListener(LateralDrag::onPhysicsTick);
         NeoForge.EVENT_BUS.addListener(LateralDrag::onLevelTick);
         NeoForge.EVENT_BUS.addListener(LateralDrag::onServerStopped);
+        NeoForge.EVENT_BUS.addListener(StatueRecipes::onGrindstonePlace);
+        NeoForge.EVENT_BUS.addListener(SavedPoses::onServerStopped);
         NeoForge.EVENT_BUS.addListener(TrollingLine::onStartTracking);
         container.registerConfig(ModConfig.Type.SERVER, SailingConfig.SPEC);
         container.registerConfig(ModConfig.Type.CLIENT, SailingConfig.CLIENT_SPEC);

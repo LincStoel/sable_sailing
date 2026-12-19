@@ -45,6 +45,7 @@ bin/
 run/
 run-server/
 run-gametest/
+run-harness/
 runs/
 logs/
 .idea/workspace.xml

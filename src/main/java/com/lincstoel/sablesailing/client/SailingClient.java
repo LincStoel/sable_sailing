@@ -15,6 +15,8 @@ import net.neoforged.fml.event.lifecycle.FMLClientSetupEvent;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.client.event.EntityRenderersEvent;
 import net.neoforged.neoforge.client.event.ModelEvent;
+import net.neoforged.neoforge.client.event.RegisterClientReloadListenersEvent;
+import net.neoforged.neoforge.client.extensions.common.RegisterClientExtensionsEvent;
 import net.neoforged.neoforge.client.gui.ConfigurationScreen;
 import net.neoforged.neoforge.client.gui.IConfigScreenFactory;
 import net.neoforged.neoforge.common.NeoForge;
@@ -25,6 +27,11 @@ public final class SailingClient {
         HalyardWinchRenderer.loadModels();
         modBus.addListener(SailingClient::registerRenderers);
         modBus.addListener(SailingClient::clientSetup);
+        modBus.addListener(ClientSavedPoses::registerKeys);
+        modBus.addListener((RegisterClientExtensionsEvent event) ->
+                event.registerItem(StatueItemRenderer.EXTENSIONS, SailingRegistry.STATUE.get().asItem()));
+        modBus.addListener((RegisterClientReloadListenersEvent event) ->
+                event.registerReloadListener(StatueItemRenderer.EXTENSIONS.getCustomRenderer()));
         modBus.addListener((ModelEvent.RegisterGeometryLoaders event) ->
                 event.register(SableSailing.rl("sail_cloth"), new SailClothModel.Loader()));
         NeoForge.EVENT_BUS.addListener((ClientTickEvent.Post event) -> ClientWind.tick());
@@ -39,6 +46,7 @@ public final class SailingClient {
         event.registerBlockEntityRenderer(SailingRegistry.HALYARD_WINCH_BE.get(), HalyardWinchRenderer::new);
         event.registerBlockEntityRenderer(SailingRegistry.FLAGPOLE_BE.get(), FlagpoleRenderer::new);
         event.registerBlockEntityRenderer(SailingRegistry.BILGE_PUMP_BE.get(), BilgePumpRenderer::new);
+        event.registerBlockEntityRenderer(SailingRegistry.STATUE_BE.get(), StatueRenderer::new);
     }
 
     private static void clientSetup(FMLClientSetupEvent event) {

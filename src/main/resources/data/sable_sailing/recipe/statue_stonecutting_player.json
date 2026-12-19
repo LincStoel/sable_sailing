@@ -1,0 +1,10 @@
+{
+  "type": "minecraft:stonecutting",
+  "ingredient": {
+    "item": "sable_sailing:statue"
+  },
+  "result": {
+    "id": "sable_sailing:statue",
+    "count": 1
+  }
+}

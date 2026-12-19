@@ -25,6 +25,7 @@ public final class SailingConfig {
     public static final ModConfigSpec.DoubleValue FLOOD_RATE;
     public static final ModConfigSpec.DoubleValue PUMP_RATE;
     public static final ModConfigSpec.IntValue MAX_SHIP_SIZE;
+    public static final ModConfigSpec.IntValue MAX_SAVED_POSES;
 
     /** Only there on clients. */
     public static final ModConfigSpec.BooleanValue SHOW_HULLS;
@@ -64,6 +65,10 @@ public final class SailingConfig {
         // more than 2 MiB to say. At this size, a single hold as large as the ship takes about half of that.
         MAX_SHIP_SIZE = builder.comment("The largest ship that can hold air or have a keel, in blocks of the box around it, masts and all.")
                 .defineInRange("maxShipSize", 4_000_000, 1000, 4_000_000);
+        builder.pop();
+        builder.push("statues");
+        MAX_SAVED_POSES = builder.comment("How many poses each player may keep in a world's Saved Poses, so that no one fills the server's disk.")
+                .defineInRange("maxSavedPoses", 100, 0, 10_000);
         builder.pop();
         SPEC = builder.build();
 
