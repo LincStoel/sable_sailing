@@ -25,6 +25,11 @@ import org.joml.Vector3dc;
  * <p>Every face of cloth is pushed straight back by however much of the wind blows directly at it, as felt aboard the
  * moving ship. So a sail square to the wind is pushed hardest, one edge-on isn't pushed at all, and one at an angle is
  * pushed across the wind, whichever side the wind is on. It grows in step with the wind's speed, like Sable's own drag.
+ *
+ * <p>How much the push tips the ship forward or over can be cut down, as if it acted lower than the sail. Ships here
+ * keep full sail in winds a real crew would reef for, and Sable's drag holds them back so hard that they hardly outrun the
+ * wind, so they would otherwise stand on their bows running before it. How much it turns the ship is left alone, as that is
+ * what steers it.
  */
 final class SailForce {
     /**
@@ -161,9 +166,13 @@ final class SailForce {
     record Push(Vector3d force, Vector3d torque, Vector3d center) {
     }
 
-    /** @param strength the push on a block of cloth for each block per second of wind */
+    /**
+     * @param strength the push on a block of cloth for each block per second of wind
+     * @param lever how much the push pitches and heels the ship, from 0 to 1: as if it acted that far up from the center of
+     *              mass to the sail
+     */
     static Push compute(ServerSubLevel ship, RigidBodyHandle body, BlockPos anchor, List<Cloth> sail, Vector3dc wind,
-            double strength) {
+            double strength, double lever) {
         Pose3d pose = ship.logicalPose();
         Vector3dc centerOfMass = ship.getMassTracker().getCenterOfMass();
         Vector3d localWind = pose.transformNormalInverse(new Vector3d(wind));
@@ -186,6 +195,8 @@ final class SailForce {
             double size = push.length();
             center.fma(size, arm);
             totalStrength += size;
+            // Only up and down the ship: along it and across, the arm decides how much the push turns the ship.
+            arm.y *= lever;
             torque.add(arm.cross(push, felt));
         }
         if (totalStrength > 0) {

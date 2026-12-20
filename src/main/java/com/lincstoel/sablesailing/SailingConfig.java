@@ -19,6 +19,7 @@ public final class SailingConfig {
     public static final ModConfigSpec.DoubleValue MAX_WIND;
     public static final ModConfigSpec.DoubleValue SHIFT_MINUTES;
     public static final ModConfigSpec.DoubleValue SAIL_FORCE;
+    public static final ModConfigSpec.DoubleValue SAIL_LEVER;
     public static final ModConfigSpec.DoubleValue HULL_LIFT;
     public static final ModConfigSpec.DoubleValue LATERAL_DRAG;
     public static final ModConfigSpec.DoubleValue LENGTHWISE_DRAG;
@@ -45,6 +46,10 @@ public final class SailingConfig {
         builder.push("sails");
         SAIL_FORCE = builder.comment("How hard the wind pushes each sail block. Create's own symmetric sails drag at 1.75 on this scale.")
                 .defineInRange("force", 1.0, 0.0, 100.0);
+        SAIL_LEVER = builder.comment("How much the wind's push on a sail tips the ship forward or over, from 0 to 1. At 1 it does as much as it",
+                        "would from up on the mast, which is enough to bury the bow of a ship that carries a lot of sail. At 0, it",
+                        "does as little as if the push were on the ship's center of mass. It turns the ship just the same either way.")
+                .defineInRange("lever", 0.25, 0.0, 1.0);
         builder.pop();
         builder.push("hulls");
         HULL_LIFT = builder.comment("How hard a block of air inside a hull pushes up under water. A solid block pushes at 1.0.")

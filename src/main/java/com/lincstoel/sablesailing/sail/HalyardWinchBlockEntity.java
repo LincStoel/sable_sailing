@@ -508,7 +508,7 @@ public class HalyardWinchBlockEntity extends KineticBlockEntity
             return;
         }
         SailForce.Push push = SailForce.compute(ship, body, worldPosition.relative(sail().getFacing()), cloth(), Wind.velocity(ship.getLevel()),
-                SailingConfig.SAIL_FORCE.get() * openness);
+                SailingConfig.SAIL_FORCE.get() * openness, SailingConfig.SAIL_LEVER.get());
         push.force().mul(timeStep);
         push.torque().mul(timeStep);
         QueuedForceGroup forces = ship.getOrCreateQueuedForceGroup(SailingRegistry.WIND_FORCE.get());
