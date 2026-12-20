@@ -46,6 +46,7 @@ run/
 run-server/
 run-gametest/
 run-harness/
+run-chart-harness/
 runs/
 logs/
 .idea/workspace.xml
