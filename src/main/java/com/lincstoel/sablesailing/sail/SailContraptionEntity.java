@@ -111,7 +111,11 @@ public class SailContraptionEntity extends ControlledContraptionEntity {
         if (openness >= 1 || !(contraption instanceof SailContraption sail)) {
             return;
         }
-        SailLayout layout = sail.layout();
+        squeeze(pose, sail.layout(), openness);
+    }
+
+    /** Draws a sail that is part-way in squeezed towards its winch, from the corner of the block the winch touches. */
+    public static void squeeze(PoseStack pose, SailLayout layout, float openness) {
         squeeze(pose, layout.compactAxis(), layout.pivot(), Math.max(openness, THINNEST));
         squeeze(pose, layout.depthAxis(), layout.depthPivot(), Mth.lerp(openness, 1f / layout.depth(), 1));
     }

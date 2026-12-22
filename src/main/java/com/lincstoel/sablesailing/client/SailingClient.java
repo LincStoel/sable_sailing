@@ -3,10 +3,12 @@ package com.lincstoel.sablesailing.client;
 import com.lincstoel.sablesailing.SableSailing;
 import com.lincstoel.sablesailing.SailingRegistry;
 import com.lincstoel.sablesailing.client.iris.PackWater;
+import com.lincstoel.sablesailing.client.ponder.SailingPonderPlugin;
 import com.lincstoel.sablesailing.wind.ClientWind;
 import com.simibubi.create.content.contraptions.render.ContraptionEntityRenderer;
 import com.simibubi.create.content.contraptions.render.ContraptionVisual;
 import dev.engine_room.flywheel.lib.visualization.SimpleEntityVisualizer;
+import net.createmod.ponder.foundation.PonderIndex;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.fml.ModContainer;
@@ -25,6 +27,7 @@ import net.neoforged.neoforge.common.NeoForge;
 public final class SailingClient {
     public SailingClient(IEventBus modBus, ModContainer container) {
         HalyardWinchRenderer.loadModels();
+        PonderIndex.addPlugin(new SailingPonderPlugin());
         modBus.addListener(SailingClient::registerRenderers);
         modBus.addListener(SailingClient::clientSetup);
         modBus.addListener(ClientSavedPoses::registerKeys);

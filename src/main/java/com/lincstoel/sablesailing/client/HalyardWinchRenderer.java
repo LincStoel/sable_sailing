@@ -81,14 +81,24 @@ public class HalyardWinchRenderer extends SmartBlockEntityRenderer<HalyardWinchB
     private void renderRolls(HalyardWinchBlockEntity winch, SailContraption sail, float openness, PoseStack pose,
             MultiBufferSource buffers) {
         Direction facing = sail.getFacing();
-        Axis compactAxis = sail.layout().compactAxis();
-        // A roll's width grows with the square root of the cloth wound into it.
-        float size = Mth.sqrt(1 - openness);
         Map<SailLayout.Roll, BlockState> states =
                 rolls.computeIfAbsent(sail, key -> findRolls(winch.getLevel(), winch.getBlockPos().relative(facing), key));
-        if (states == null) {
-            return;
+        if (states != null) {
+            drawRolls(winch.getLevel(), winch.getBlockPos(), facing, sail.layout().compactAxis(), states, openness, pose,
+                    buffers);
         }
+    }
+
+    /**
+     * Draws a sail's rolls as they grow along its edge, from the winch's own corner.
+     *
+     * @param facing from the winch to the sail
+     * @param states the finished rolls
+     */
+    public static void drawRolls(Level level, BlockPos winch, Direction facing, Axis compactAxis,
+            Map<SailLayout.Roll, BlockState> states, float openness, PoseStack pose, MultiBufferSource buffers) {
+        // A roll's width grows with the square root of the cloth wound into it.
+        float size = Mth.sqrt(1 - openness);
         states.forEach((roll, state) -> {
             BlockPos offset = roll.pos().relative(facing);
             pose.pushPose();
@@ -105,7 +115,7 @@ public class HalyardWinchRenderer extends SmartBlockEntityRenderer<HalyardWinchB
             pose.translate(up.getStepX() * (SNUG - 1) / 2, up.getStepY() * (SNUG - 1) / 2, up.getStepZ() * (SNUG - 1) / 2);
             pose.scale(scale[0], scale[1], scale[2]);
             pose.translate(-up.getStepX() * 0.5 - 0.5, -up.getStepY() * 0.5 - 0.5, -up.getStepZ() * 0.5 - 0.5);
-            int light = LevelRenderer.getLightColor(winch.getLevel(), winch.getBlockPos().offset(offset));
+            int light = LevelRenderer.getLightColor(level, winch.offset(offset));
             Minecraft.getInstance().getBlockRenderer().renderSingleBlock(state, pose, buffers, light, OverlayTexture.NO_OVERLAY);
             pose.popPose();
         });
@@ -116,7 +126,7 @@ public class HalyardWinchRenderer extends SmartBlockEntityRenderer<HalyardWinchB
     private static Map<SailLayout.Roll, BlockState> findRolls(Level level, BlockPos anchor, SailContraption sail) {
         Map<SailLayout.Roll, BlockState> states = new HashMap<>();
         HalyardWinchBlockEntity.shareOut(level, anchor, sail).forEach((roll, blocks) ->
-                states.put(roll, HalyardWinchBlockEntity.rollState(sail, roll, blocks)));
+                states.put(roll, HalyardWinchBlockEntity.rollState(sail.getFacing(), roll, blocks)));
         return states.isEmpty() ? null : states;
     }
 

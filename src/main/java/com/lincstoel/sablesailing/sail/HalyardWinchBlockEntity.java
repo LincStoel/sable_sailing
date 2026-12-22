@@ -27,6 +27,7 @@ import dev.ryanhcode.sable.api.physics.force.QueuedForceGroup;
 import dev.ryanhcode.sable.api.physics.handle.RigidBodyHandle;
 import dev.ryanhcode.sable.sublevel.ServerSubLevel;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Comparator;
 import java.util.EnumMap;
 import java.util.HashMap;
@@ -338,7 +339,7 @@ public class HalyardWinchBlockEntity extends KineticBlockEntity
         furled.discard();
         shares.forEach((roll, blocks) -> {
             BlockPos pos = anchor.offset(roll.pos());
-            level.setBlock(pos, rollState(contraption, roll, blocks), Block.UPDATE_ALL);
+            level.setBlock(pos, rollState(contraption.getFacing(), roll, blocks), Block.UPDATE_ALL);
             if (level.getBlockEntity(pos) instanceof FurledSailBlockEntity holder) {
                 holder.store(worldPosition.subtract(pos), rollReach,
                         blocks.stream().map(block -> new PackedSailBlock(block.pos().subtract(roll.pos()),
@@ -357,10 +358,15 @@ public class HalyardWinchBlockEntity extends KineticBlockEntity
 
     /** Which of a sail's blocks go into which roll: each into the nearest. Empty if there is no room for any rolls. */
     public static Map<SailLayout.Roll, List<StructureBlockInfo>> shareOut(Level level, BlockPos anchor, SailContraption sail) {
-        List<SailLayout.Roll> rolls = heldRolls(level, anchor, sail);
+        return shareOut(heldRolls(level, anchor, sail), sail.getBlocks().values());
+    }
+
+    /** Which blocks go into which of the given rolls: each into the nearest. Empty if there are no rolls. */
+    public static Map<SailLayout.Roll, List<StructureBlockInfo>> shareOut(List<SailLayout.Roll> rolls,
+            Collection<StructureBlockInfo> blocks) {
         Map<SailLayout.Roll, List<StructureBlockInfo>> shares = new HashMap<>();
         if (!rolls.isEmpty()) {
-            for (StructureBlockInfo block : sail.getBlocks().values()) {
+            for (StructureBlockInfo block : blocks) {
                 SailLayout.Roll nearest = rolls.stream()
                         .min(Comparator.comparingInt(roll -> roll.pos().distManhattan(block.pos()))).orElseThrow();
                 shares.computeIfAbsent(nearest, roll -> new ArrayList<>()).add(block);
@@ -400,13 +406,17 @@ public class HalyardWinchBlockEntity extends KineticBlockEntity
         return held;
     }
 
-    /** The roll that a stretch of sail makes. It is a thick one if any full block is drawn up through it. */
-    public static BlockState rollState(SailContraption sail, SailLayout.Roll roll, List<StructureBlockInfo> blocks) {
+    /**
+     * The roll that a stretch of sail makes. It is a thick one if any full block is drawn up through it.
+     *
+     * @param facing from the winch to the sail
+     */
+    public static BlockState rollState(Direction facing, SailLayout.Roll roll, List<StructureBlockInfo> blocks) {
         Direction.Axis along = roll.along().getAxis();
         boolean thick = blocks.stream().anyMatch(block ->
                 block.pos().get(along) == roll.pos().get(along) && SailBlocks.isThick(block.state()));
         return SailingRegistry.FURLED_SAIL.get().defaultBlockState()
-                .setValue(FurledSailBlock.FACING, sail.getFacing().getOpposite())
+                .setValue(FurledSailBlock.FACING, facing.getOpposite())
                 .setValue(FurledSailBlock.ALONG, roll.along())
                 .setValue(FurledSailBlock.COLOR, mainColor(blocks))
                 .setValue(FurledSailBlock.THICK, thick);

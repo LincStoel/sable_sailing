@@ -21,13 +21,16 @@ import net.neoforged.neoforge.client.event.ClientTickEvent;
 /**
  * Plays the game by itself to see what the GameTests can't: how things are drawn, and how screens behave under the
  * mouse. Run by {@code ./gradlew runClientHarness}, which turns it on with the {@code sable_sailing.harness} system
- * property; other runs load it too but leave it off. It makes a flat creative world, runs {@link StatueScenes},
+ * property; other runs load it too but leave it off. {@code -PharnessSuite} picks what it looks at (see {@link #SUITE}).
+ * It makes a flat creative world, runs {@link StatueScenes} or {@link PonderHarness},
  * saves screenshots to {@code run-harness/screenshots} and results to {@code run-harness/harness/results.txt}, and
  * closes the game.
  */
 @EventBusSubscriber(modid = SableSailing.MOD_ID, value = Dist.CLIENT)
 final class ClientHarness {
     static final boolean ENABLED = Boolean.getBoolean("sable_sailing.harness");
+    /** What to look at: {@code statue} (the default), or what {@link PonderHarness} does. */
+    private static final String SUITE = System.getProperty("sable_sailing.harness.suite", "statue");
     /** Closes the game regardless if the harness hasn't finished by then, as something has got stuck. */
     private static final long GIVE_UP_MILLIS = 10 * 60 * 1000;
     static final String WORLD = "harness";
@@ -48,7 +51,11 @@ final class ClientHarness {
             script.then("create a flat world", ClientHarness::createWorld);
             script.waitUntil("join the world", () -> minecraft.level != null && minecraft.player != null
                     && minecraft.screen == null && minecraft.getSingleplayerServer() != null, 20 * 60 * 3);
-            StatueScenes.add(script);
+            switch (SUITE) {
+                case "ponder-schematics" -> PonderHarness.addSchematics(script);
+                case "ponder" -> PonderHarness.addScenes(script);
+                default -> StatueScenes.add(script);
+            }
             // Gives the last screenshots time to be written.
             script.waitTicks(40);
         }

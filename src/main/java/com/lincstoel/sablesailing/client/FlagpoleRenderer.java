@@ -1,5 +1,6 @@
 package com.lincstoel.sablesailing.client;
 
+import com.lincstoel.sablesailing.client.ponder.SceneWind;
 import com.lincstoel.sablesailing.flagpole.FlagpoleBlockEntity;
 import com.lincstoel.sablesailing.wind.ClientWind;
 import com.lincstoel.sablesailing.wind.Wind;
@@ -46,10 +47,12 @@ public class FlagpoleRenderer implements BlockEntityRenderer<FlagpoleBlockEntity
         if (pole.getLevel() == null || !(banner.getItem() instanceof BannerItem item)) {
             return;
         }
-        float speed = ClientWind.speed(partialTick);
-        Vector3d wind = Wind.velocity(ClientWind.heading(partialTick), 1);
+        // A Ponder scene sets its own wind.
+        SceneWind scene = SceneWind.in(pole.getLevel());
+        float speed = scene != null ? scene.speed(partialTick) : ClientWind.speed(partialTick);
+        Vector3d wind = Wind.velocity(scene != null ? scene.heading(partialTick) : ClientWind.heading(partialTick), 1);
         // On a ship, the world's wind has to be seen from the ship's own turned space.
-        ClientSubLevel ship = Sable.HELPER.getContainingClient(pole);
+        ClientSubLevel ship = scene != null ? null : Sable.HELPER.getContainingClient(pole);
         if (ship != null) {
             ship.renderPose().transformNormalInverse(wind);
         }

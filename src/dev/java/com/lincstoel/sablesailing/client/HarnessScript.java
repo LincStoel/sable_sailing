@@ -77,6 +77,14 @@ final class HarnessScript {
         });
     }
 
+    /** Adds steps to come straight after the one running now, for those that can only be known once it runs. */
+    void insertNext(Consumer<HarnessScript> adder) {
+        List<Step> later = new ArrayList<>(steps.subList(index + 1, steps.size()));
+        steps.subList(index + 1, steps.size()).clear();
+        adder.accept(this);
+        steps.addAll(later);
+    }
+
     HarnessScript check(String name, BooleanSupplier condition) {
         return then(name, () -> check(name, condition.getAsBoolean(), ""));
     }

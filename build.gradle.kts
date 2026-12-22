@@ -53,7 +53,18 @@ neoForge {
             client()
             gameDirectory = layout.projectDirectory.dir("run-harness")
             systemProperty("sable_sailing.harness", "true")
+            // statue, ponder-schematics or ponder: see ClientHarness.
+            systemProperty("sable_sailing.harness.suite", providers.gradleProperty("harnessSuite").getOrElse("statue"))
             // The same size every time, so that screenshots can be compared.
+            programArguments.addAll("--width", "1280", "--height", "720")
+        }
+        // The client harness's Ponder suite: a picture of every keyframe of every Ponder scene, compared with the
+        // approved ones in src/dev/ponder-pictures. See PonderHarness and PictureReview in src/dev.
+        register("ponderReview") {
+            client()
+            gameDirectory = layout.projectDirectory.dir("run-harness")
+            systemProperty("sable_sailing.harness", "true")
+            systemProperty("sable_sailing.harness.suite", "ponder")
             programArguments.addAll("--width", "1280", "--height", "720")
         }
         // Runs every GameTest, then exits with the number that failed.
@@ -133,6 +144,7 @@ dependencies {
     }))
     compileOnly(files(shaderMods.files.filter { it.name.startsWith("iris") }))
     "devImplementation"(sourceSets.main.get().output)
+    testImplementation(dev.output)
 
     testImplementation(platform("org.junit:junit-bom:6.0.0"))
     testImplementation("org.junit.jupiter:junit-jupiter")
@@ -165,7 +177,7 @@ val removeHarnessShaderMods = tasks.register<Delete>("removeHarnessShaderMods") 
 }
 
 for ((run, dir) in listOf("Client" to "run", "Server" to "run-server", "GameTestServer" to "run-gametest",
-        "ClientHarness" to "run-harness")) {
+        "ClientHarness" to "run-harness", "PonderReview" to "run-harness")) {
     val copy = tasks.register<Copy>("copy${run}DevMods") {
         group = "mod development"
         description = "Copies Sable, Create and Create Aeronautics into $dir/mods."
@@ -185,7 +197,7 @@ for ((run, dir) in listOf("Client" to "run", "Server" to "run-server", "GameTest
                 dependsOn(removeShaderMods)
             }
         }
-        if (run == "ClientHarness") {
+        if (dir == "run-harness") {
             if (harnessShaders) {
                 from(shaderMods) { rename("(sodium|iris|colorwheel)-.*", "$1.jar") }
             } else {
@@ -217,34 +229,75 @@ val prepareHarness = tasks.register("prepareClientHarness") {
     description = "Clears the client harness's last world, screenshots and results, and sets its options."
     val dir = harnessDir.asFile
     doLast {
-        listOf("saves", "screenshots", "harness").forEach { dir.resolve(it).deleteRecursively() }
+        listOf("saves", "screenshots", "harness", "ponder-review").forEach { dir.resolve(it).deleteRecursively() }
         dir.mkdirs()
         dir.resolve("options.txt").writeText(
             listOf(
                 "onboardAccessibility:false", "pauseOnLostFocus:false", "guiScale:3", "renderDistance:8",
                 "soundCategory_master:0.0", "narrator:0", "tutorialStep:none", "skipMultiplayerWarning:true",
-                "joinedFirstServer:true", "fullscreen:false",
+                "joinedFirstServer:true", "fullscreen:false", "renderClouds:\"false\"",
             ).joinToString("\n", postfix = "\n")
         )
     }
 }
-tasks.matching { it.name == "prepareClientHarnessRun" }.configureEach {
+tasks.matching { it.name == "prepareClientHarnessRun" || it.name == "preparePonderReviewRun" }.configureEach {
     dependsOn(prepareHarness)
 }
 // Fails the run if any of the harness's checks did, or it never finished.
-tasks.matching { it.name == "runClientHarness" }.configureEach {
+tasks.matching { it.name == "runClientHarness" || it.name == "runPonderReview" }.configureEach {
     val results = harnessDir.file("harness/results.txt").asFile
+    val review = harnessDir.file("ponder-review/index.html").asFile
     doLast {
         if (!results.exists()) {
             throw GradleException("The client harness wrote no results to $results")
         }
         val lines = results.readLines()
-        lines.forEach { println(it) }
+        lines.filter { !it.startsWith("SHOT") }.forEach { println(it) }
         val failed = lines.count { it.startsWith("FAIL") }
         if (failed > 0) {
-            throw GradleException("$failed of the client harness's checks failed; see $results")
+            val pictures = lines.count { it.startsWith("FAIL picture ") }
+            val look = if (pictures > 0) "\n$pictures pictures to look at in $review, then `./gradlew approvePonders`" else ""
+            throw GradleException("$failed of the client harness's checks failed; see $results$look")
         }
     }
+}
+
+// Takes the pictures from the last Ponder review as the approved ones: the new and changed ones go in, and those of
+// keyframes that are gone come out. Look at them in run-harness/ponder-review/index.html first.
+tasks.register("approvePonders") {
+    group = "verification"
+    description = "Approves the new and changed pictures from the last Ponder review."
+    val approve = harnessDir.dir("ponder-review/approve").asFile
+    val results = harnessDir.file("harness/results.txt").asFile
+    val approved = layout.projectDirectory.dir("src/dev/ponder-pictures").asFile
+    doLast {
+        if (!approve.isDirectory || !results.exists()) {
+            throw GradleException("There is no Ponder review to approve: run `./gradlew runPonderReview` first")
+        }
+        // A run that broke before or while taking the pictures took too few, and would remove the rest.
+        val broken = results.readLines().filter { it.startsWith("FAIL") && !it.startsWith("FAIL picture ") }
+        if (broken.isNotEmpty()) {
+            throw GradleException("The last Ponder review didn't run cleanly, so its pictures can't be trusted:\n" +
+                    broken.joinToString("\n"))
+        }
+        val added = approve.walkTopDown().filter { it.isFile && it.extension == "png" }.toList()
+        added.forEach { it.copyTo(approved.resolve(it.relativeTo(approve).path), overwrite = true) }
+        val removed = approve.resolve("remove.txt").readLines().filter { it.isNotBlank() }
+        removed.forEach { approved.resolve("$it.png").delete() }
+        approved.walkBottomUp().filter { it.isDirectory && it != approved && it.list().isNullOrEmpty() }
+            .forEach { it.delete() }
+        println("Approved ${added.size} pictures and removed ${removed.size}")
+    }
+}
+
+// Every test that runs the game: the GameTests on a server, then the Ponder review in a client.
+tasks.register("gameTests") {
+    group = "verification"
+    description = "Runs the GameTests, then the Ponder review."
+    dependsOn("runGameTestServer", "runPonderReview")
+}
+tasks.matching { it.name == "runPonderReview" }.configureEach {
+    mustRunAfter("runGameTestServer")
 }
 
 val modMetadataProperties = listOf(
