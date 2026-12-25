@@ -315,6 +315,8 @@ val modMetadataProperties = listOf(
     "mod_license",
     "mod_version",
     "mod_authors",
+    "mod_homepage",
+    "mod_issues",
     "mod_description",
 ).associateWith { project.property(it) as String }
 
