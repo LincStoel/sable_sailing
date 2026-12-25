@@ -126,9 +126,9 @@ final class SailScenes {
         scene.idle(90);
     }
 
-    static void furling(SceneBuilder builder, SceneBuildingUtil util) {
+    static void reefing(SceneBuilder builder, SceneBuildingUtil util) {
         CreateSceneBuilder scene = new CreateSceneBuilder(builder);
-        scene.title("halyard_winch_furling", "Furling and Unfurling");
+        scene.title("halyard_winch_reefing", "Reefing a Sail");
         setUp(scene);
         Map<BlockPos, BlockState> sailBlocks = sailBlocks(util);
         SetSail set = new SetSail(WINCH, Direction.DOWN, sailBlocks);
@@ -157,7 +157,7 @@ final class SailScenes {
                 .attachKeyFrame();
         scene.idle(REEF_TICKS);
         furled(scene, set, kinetics);
-        scene.idle(20);
+        scene.idle(HOLD);
 
         unfurl(scene, set, sail, kinetics);
         scene.overlay().showText(70)
@@ -167,7 +167,7 @@ final class SailScenes {
                 .attachKeyFrame();
         scene.idle(REEF_TICKS);
         unfurled(scene, set, sailBlocks, kinetics);
-        scene.idle(20);
+        scene.idle(HOLD);
 
         scene.overlay().showControls(winchFront, Pointing.DOWN, 60).rightClick();
         scene.overlay().showFilterSlotInput(winchFront, Direction.NORTH, 60);
@@ -179,19 +179,33 @@ final class SailScenes {
                 .attachKeyFrame();
         scene.idle(80);
 
-        scene.overlay().showControls(util.vector().topOf(WINCH), Pointing.DOWN, 70).withItem(AllItems.GOGGLES.asStack());
+        scene.overlay().showControls(util.vector().topOf(WINCH), Pointing.DOWN, 140).withItem(AllItems.GOGGLES.asStack());
         scene.idle(10);
-        scene.overlay().showText(80)
+        scene.overlay().showText(145)
                 .text("Engineer's Goggles show how much of the sail is out, and how many blocks of it catch the wind")
                 .pointAt(util.vector().topOf(WINCH))
                 .placeNearTarget()
                 .attachKeyFrame();
-        scene.idle(90);
+        scene.idle(155);
+    }
 
-        furl(scene, set, sail, kinetics);
-        scene.idle(REEF_TICKS);
-        furled(scene, set, kinetics);
-        scene.idle(15);
+    static void stowing(SceneBuilder builder, SceneBuildingUtil util) {
+        CreateSceneBuilder scene = new CreateSceneBuilder(builder);
+        scene.title("halyard_winch_stowing", "Taking a Sail Down");
+        setUp(scene);
+        Map<BlockPos, BlockState> sailBlocks = sailBlocks(util);
+        SetSail set = new SetSail(WINCH, Direction.DOWN, sailBlocks);
+        Selection sail = sail(util);
+        Selection kinetics = util.select().fromTo(MOTOR, WINCH);
+        Vec3 winchFront = util.vector().blockSurface(WINCH, Direction.NORTH);
+
+        // It starts furled, which is just when it can't be taken down.
+        scene.world().setBlocks(sail, Blocks.AIR.defaultBlockState(), false);
+        placeSail(scene, set.rollBlocks());
+        scene.showBasePlate();
+        scene.idle(10);
+        scene.world().showSection(mast(util).add(sail).add(kinetics), Direction.DOWN);
+        scene.idle(20);
         scene.overlay().showControls(winchFront, Pointing.DOWN, 30).rightClick();
         scene.idle(7);
         scene.overlay().showText(70)
@@ -204,25 +218,32 @@ final class SailScenes {
         unfurl(scene, set, sail, kinetics);
         scene.idle(REEF_TICKS);
         unfurled(scene, set, sailBlocks, kinetics);
-        scene.idle(15);
+        scene.idle(HOLD);
         scene.overlay().showControls(winchFront, Pointing.DOWN, 30).rightClick();
         scene.idle(7);
         placeSail(scene, sailBlocks);
-        scene.overlay().showText(80)
+        scene.overlay().showText(130)
                 .text("Once it's all the way out, right-click the winch to turn the sail back into blocks")
                 .pointAt(winchFront)
                 .placeNearTarget()
                 .attachKeyFrame();
-        scene.idle(90);
+        scene.idle(140);
 
         scene.world().showSection(util.select().position(1, 1, 3).add(util.select().position(5, 1, 3)), Direction.DOWN);
         scene.idle(15);
-        scene.overlay().showText(90)
-                .text("Chains, carpets and banners can hang in a sail too. They're taken in with it, but catch no wind")
-                .pointAt(util.vector().blockSurface(new BlockPos(1, 2, 3), Direction.NORTH))
+        Vec3 chain = util.vector().blockSurface(new BlockPos(1, 2, 3), Direction.NORTH);
+        scene.overlay().showText(80)
+                .text("Chains, carpets and banners can hang in a sail too")
+                .pointAt(chain)
                 .placeNearTarget()
                 .attachKeyFrame();
-        scene.idle(100);
+        scene.idle(90);
+        scene.overlay().showText(70)
+                .text("They're taken in with it, but catch no wind")
+                .pointAt(chain)
+                .placeNearTarget()
+                .attachKeyFrame();
+        scene.idle(80);
     }
 
     static void flagpole(SceneBuilder builder, SceneBuildingUtil util) {
@@ -288,6 +309,8 @@ final class SailScenes {
 
     /** 16 RPM, the speed shown, takes the default 360 degrees of turning in 75 ticks. */
     private static final int REEF_TICKS = 75;
+    /** How long to leave a sail still once it has moved, with nothing new to read, so it can be looked at. */
+    private static final int HOLD = 40;
     private static final float RPM = 16;
 
     private static void setUp(CreateSceneBuilder scene) {

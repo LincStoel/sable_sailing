@@ -53,12 +53,12 @@ final class PumpScenes {
         scene.idle(10);
         scene.world().moveSection(unpumped, new Vec3(0, -FLOODED, 0), 30);
         scene.idle(30);
-        scene.overlay().showText(90)
+        scene.overlay().showText(145)
                 .text("Without a pump, your ship will fill with water and its compartments won't add to its buoyancy")
                 .pointAt(util.vector().centerOf(5, 3, 3).add(0, -FLOODED, 0))
                 .placeNearTarget()
                 .attachKeyFrame();
-        scene.idle(100);
+        scene.idle(155);
         scene.world().hideIndependentSection(unpumped, Direction.UP);
         scene.idle(20);
 
@@ -81,20 +81,19 @@ final class PumpScenes {
         scene.idle(10);
         scene.overlay().showText(70)
                 .text("An open hull holds air up to its rim")
-                .colored(PonderPalette.BLUE)
                 .pointAt(util.vector().centerOf(6, 4, 3))
                 .placeNearTarget()
                 .attachKeyFrame();
         scene.idle(80);
 
-        scene.overlay().showControls(util.vector().topOf(PUMP), Pointing.DOWN, 70).withItem(AllItems.GOGGLES.asStack());
+        scene.overlay().showControls(util.vector().topOf(PUMP), Pointing.DOWN, 120).withItem(AllItems.GOGGLES.asStack());
         scene.idle(10);
-        scene.overlay().showText(70)
+        scene.overlay().showText(120)
                 .text("Look at the pump with Engineer's Goggles to see how much air the hull holds")
                 .pointAt(util.vector().topOf(PUMP))
                 .placeNearTarget()
                 .attachKeyFrame();
-        scene.idle(80);
+        scene.idle(130);
     }
 
     static void flooding(SceneBuilder builder, SceneBuildingUtil util) {
@@ -125,37 +124,52 @@ final class PumpScenes {
             scene.world().setBlocks(row(util, z), Blocks.WATER.defaultBlockState(), false);
             scene.idle(20);
         }
-        scene.idle(30);
+        // Left to settle, with nothing new to read.
+        scene.idle(50);
 
-        scene.overlay().showControls(util.vector().topOf(PUMP), Pointing.DOWN, 70).withItem(AllItems.GOGGLES.asStack());
+        scene.overlay().showControls(util.vector().topOf(PUMP), Pointing.DOWN, 130).withItem(AllItems.GOGGLES.asStack());
         scene.idle(10);
-        scene.overlay().showText(70)
+        scene.overlay().showText(130)
                 .text("Engineer's Goggles on the pump show how much of the hull is flooded, and how fast")
                 .pointAt(util.vector().topOf(PUMP).add(0, -FLOODED / 2, 0))
                 .placeNearTarget()
                 .attachKeyFrame();
-        scene.idle(80);
+        scene.idle(140);
 
         scene.overlay().showControls(util.vector().blockSurface(HOLE, Direction.NORTH), Pointing.DOWN, 20)
                 .withItem(new ItemStack(Items.SPRUCE_PLANKS)).rightClick();
         scene.idle(7);
         scene.world().setBlock(HOLE, Blocks.SPRUCE_PLANKS.defaultBlockState(), false);
         scene.idle(15);
-        scene.world().setKineticSpeed(kinetics, 32);
+        // Slowly at first, then faster: a row of the hold drains in 40 ticks, then one in 15.
+        scene.world().setKineticSpeed(kinetics, 16);
         scene.effects().rotationSpeedIndicator(MOTOR);
-        scene.overlay().showText(90)
-                .text("A turning pump draws the water out of the top. The faster it turns, the faster the hull drains")
+        scene.overlay().showText(70)
+                .text("A turning pump draws the water out of the top")
                 .pointAt(util.vector().topOf(PUMP))
                 .placeNearTarget()
                 .attachKeyFrame();
         Vec3 outlet = util.vector().topOf(PUMP).add(0, -FLOODED / 4, 0);
-        scene.world().moveSection(hull, new Vec3(0, FLOODED / 4, 0), 40);
+        scene.world().moveSection(hull, new Vec3(0, FLOODED / 8, 0), 40);
         scene.effects().emitParticles(outlet, scene.effects().simpleParticleEmitter(ParticleTypes.SPLASH,
-                new Vec3(0, 0.2, 0)), 4, 40);
+                new Vec3(0, 0.2, 0)), 2, 40);
+        scene.idle(40);
         scene.world().setBlocks(row(util, 5), Blocks.AIR.defaultBlockState(), false);
         scene.idle(40);
+
+        scene.world().setKineticSpeed(kinetics, 64);
+        scene.effects().rotationSpeedIndicator(MOTOR);
+        scene.overlay().showText(70)
+                .text("The faster it turns, the faster the hull drains")
+                .pointAt(util.vector().topOf(PUMP))
+                .placeNearTarget()
+                .attachKeyFrame();
+        scene.world().moveSection(hull, new Vec3(0, FLOODED / 8, 0), 15);
+        scene.effects().emitParticles(outlet, scene.effects().simpleParticleEmitter(ParticleTypes.SPLASH,
+                new Vec3(0, 0.3, 0)), 5, 15);
+        scene.idle(15);
         scene.world().setBlocks(row(util, 4), Blocks.AIR.defaultBlockState(), false);
-        scene.idle(60);
+        scene.idle(65);
 
         scene.world().showSectionAndMerge(pipe(util), Direction.DOWN, hull);
         scene.idle(15);
@@ -173,11 +187,12 @@ final class PumpScenes {
 
         scene.world().setKineticSpeed(kinetics, 0);
         scene.idle(10);
-        scene.overlay().showText(90)
-                .text("There is a limit to how large a ship can hold air. Past it, the goggles say \"This ship is too large to hold air\"")
+        scene.overlay().showText(100)
+                .text("A ship can be too large to hold air. The goggles will say so")
+                .colored(PonderPalette.RED)
                 .independent(40)
                 .attachKeyFrame();
-        scene.idle(100);
+        scene.idle(110);
     }
 
     // Building blocks

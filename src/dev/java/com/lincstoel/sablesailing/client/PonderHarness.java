@@ -14,6 +14,7 @@ import com.simibubi.create.content.kinetics.base.DirectionalAxisKineticBlock;
 import com.simibubi.create.content.kinetics.base.HorizontalAxisKineticBlock;
 import com.simibubi.create.content.kinetics.motor.CreativeMotorBlock;
 import java.io.IOException;
+import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -26,8 +27,12 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.function.BiConsumer;
+import java.util.function.Supplier;
 import net.createmod.ponder.foundation.PonderIndex;
 import net.createmod.ponder.foundation.PonderScene;
+import net.createmod.ponder.foundation.element.TextWindowElement;
+import net.createmod.ponder.foundation.instruction.TextInstruction;
+import net.createmod.ponder.foundation.instruction.TickingInstruction;
 import net.createmod.ponder.foundation.ui.PonderUI;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
@@ -314,6 +319,11 @@ final class PonderHarness {
                 steps.check("scene " + id + " is showing", () -> ui.getActiveScene() == scene);
                 int keyframes = scene.getKeyframeCount();
                 steps.check("scene " + id + " has keyframes", () -> scene.getKeyframeCount() > 0);
+                steps.then("time the text of " + id, () -> {
+                    List<String> fast = hurriedText(scene);
+                    steps.check("scene " + id + " shows its text long enough to read", fast.isEmpty(),
+                            String.join("; ", fast));
+                });
                 // A scene shown for more than one block is the same scene each time.
                 if (PICTURES.keySet().stream().anyMatch(picture -> picture.startsWith(id + "/"))) {
                     continue;
@@ -334,6 +344,44 @@ final class PonderHarness {
             });
         });
         script.then("close Ponder", () -> minecraft.setScreen(null));
+    }
+
+    /**
+     * The fastest a scene's text may go by, in characters a tick: one is 20 a second, the most Netflix allows in
+     * subtitles for adults. Translations run longer in the same time, so English much faster than that is too fast in
+     * them.
+     */
+    private static final double CHARACTERS_PER_TICK = 1;
+    /** How long each text bubble takes to fade in, and again to fade out, on top of the time it's given. */
+    private static final int TEXT_FADE_TICKS = 5;
+
+    /** Each of a scene's text bubbles that goes by too fast to read, with how long it has and how long it needs. */
+    @SuppressWarnings("unchecked")
+    private static List<String> hurriedText(PonderScene scene) {
+        try {
+            Field schedule = PonderScene.class.getDeclaredField("schedule");
+            Field element = TextInstruction.class.getDeclaredField("element");
+            Field ticks = TickingInstruction.class.getDeclaredField("totalTicks");
+            Field text = TextWindowElement.class.getDeclaredField("textGetter");
+            for (Field field : List.of(schedule, element, ticks, text)) {
+                field.setAccessible(true);
+            }
+            List<String> hurried = new ArrayList<>();
+            for (Object instruction : (List<?>) schedule.get(scene)) {
+                if (!(instruction instanceof TextInstruction bubble)) {
+                    continue;
+                }
+                String words = ((Supplier<String>) text.get(element.get(bubble))).get();
+                int shown = ticks.getInt(bubble) - 2 * TEXT_FADE_TICKS;
+                int needed = (int) Math.ceil(words.length() / CHARACTERS_PER_TICK);
+                if (shown < needed) {
+                    hurried.add("\"" + words + "\" is shown for " + shown + " ticks but needs " + needed);
+                }
+            }
+            return hurried;
+        } catch (ReflectiveOperationException error) {
+            throw new IllegalStateException(error);
+        }
     }
 
     @SuppressWarnings("unchecked")

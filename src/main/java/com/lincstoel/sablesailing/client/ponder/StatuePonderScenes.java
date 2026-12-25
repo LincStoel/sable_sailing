@@ -59,12 +59,12 @@ final class StatuePonderScenes {
         scene.idle(10);
         scene.world().showSection(util.select().fromTo(CEILING, CEILING.below()), Direction.UP);
         scene.idle(15);
-        scene.overlay().showText(70)
+        scene.overlay().showText(115)
                 .text("On a wall it stands out sideways, and on a ceiling it hangs upside down")
                 .pointAt(util.vector().centerOf(WALL.north()))
                 .placeNearTarget()
                 .attachKeyFrame();
-        scene.idle(80);
+        scene.idle(125);
 
         Vec3 figure = util.vector().centerOf(FLOOR.above());
         scene.overlay().showControls(figure, Pointing.DOWN, 30).rightClick();
@@ -73,12 +73,12 @@ final class StatuePonderScenes {
             pose.setAngles("right_arm", 0, 0, 150);
             pose.setAngles("head", 0, 0, 10);
         });
-        scene.overlay().showText(80)
+        scene.overlay().showText(130)
                 .text("Right-click with an empty hand to open the pose editor GUI and change the position")
                 .pointAt(figure)
                 .placeNearTarget()
                 .attachKeyFrame();
-        scene.idle(90);
+        scene.idle(140);
 
         pose(scene, FLOOR, pose -> {
             pose.setAngles("hips", 0, 0, 20);
@@ -97,6 +97,22 @@ final class StatuePonderScenes {
                 .placeNearTarget()
                 .attachKeyFrame();
         scene.idle(90);
+
+        // Leaning from the hips on straight legs, its feet swing out past the platform's edge.
+        scene.world().modifyBlockEntity(FLOOR, StatueBlockEntity.class, entity -> {
+            FigurePose pose = entity.getPose().straightened();
+            pose.setAngles("hips", 0, 0, 60);
+            entity.setPose(pose);
+        });
+        scene.idle(10);
+        scene.overlay().chaseBoundingBoxOutline(PonderPalette.RED, platform, platform, 80);
+        scene.overlay().showText(90)
+                .text("If no part of it touches its base, the editor won't save the pose")
+                .colored(PonderPalette.RED)
+                .pointAt(util.vector().topOf(FLOOR).add(0, -0.9, 0))
+                .placeNearTarget()
+                .attachKeyFrame();
+        scene.idle(100);
 
         // Back to standing straight, but sunk to the chest.
         scene.world().modifyBlockEntity(FLOOR, StatueBlockEntity.class, entity -> {

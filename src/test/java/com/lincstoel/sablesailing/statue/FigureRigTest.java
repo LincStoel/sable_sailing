@@ -128,6 +128,26 @@ class FigureRigTest {
         assertTrue(FigureRig.solve(pose).touchesBase());
     }
 
+    /**
+     * Sideways, the feet are side by side, so it takes more of a lean to lose the base: the Statue's Ponder scene leans
+     * one 60 degrees to show it, after leaning one 20 degrees from a planted foot to show what's allowed.
+     */
+    @Test
+    void leaningSidewaysFromTheHipsLosesTheBaseAtSixtyDegrees() {
+        FigurePose pose = FigurePose.standing();
+        pose.setAngles("hips", 0, 0, 45);
+        assertTrue(FigureRig.solve(pose).touchesBase());
+        pose.setAngles("hips", 0, 0, 60);
+        assertFalse(FigureRig.solve(pose).touchesBase());
+
+        FigurePose planted = FigurePose.standing();
+        planted.setAngles("hips", 0, 0, 20);
+        planted.setAngles("left_leg", 0, 0, -20);
+        planted.setAngles("right_arm", 0, 0, 40);
+        planted.setAngles("left_arm", 0, 0, -40);
+        assertTrue(FigureRig.solve(planted).touchesBase());
+    }
+
     /** Lying back far enough, it rests on its elbow instead, which is on the platform. */
     @Test
     void lyingBackRestsOnAnElbow() {

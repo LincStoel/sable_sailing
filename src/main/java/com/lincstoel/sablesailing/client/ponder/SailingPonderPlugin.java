@@ -25,7 +25,8 @@ public final class SailingPonderPlugin implements PonderPlugin {
         PonderSceneRegistrationHelper<DeferredHolder<?, ?>> helper = registry.withKeyFunction(DeferredHolder::getId);
         helper.forComponents(SailingRegistry.HALYARD_WINCH)
                 .addStoryBoard(SailScenes.SCHEMATIC, SailScenes::rigging, SAILING)
-                .addStoryBoard(SailScenes.SCHEMATIC, SailScenes::furling)
+                .addStoryBoard(SailScenes.SCHEMATIC, SailScenes::reefing)
+                .addStoryBoard(SailScenes.SCHEMATIC, SailScenes::stowing)
                 .addStoryBoard(SailScenes.SCHEMATIC, SailScenes::flagpole);
         helper.forComponents(SailingRegistry.FLAGPOLE)
                 .addStoryBoard(SailScenes.SCHEMATIC, SailScenes::flagpole, SAILING);
