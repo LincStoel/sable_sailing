@@ -18,7 +18,6 @@ import net.minecraft.core.Direction;
 import net.minecraft.core.particles.DustParticleOptions;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
-import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Blocks;
@@ -43,23 +42,19 @@ final class SailScenes {
     /** The wind starts off blowing east, across the camera, so the banner is seen side-on. */
     private static final float EAST = 270;
 
-    /** Honey glue comes with Create Aeronautics, and with it the Symmetric Sail. */
+    /** From Create Aeronautics, which isn't compiled against. */
     private static final ResourceLocation HONEY_GLUE = ResourceLocation.fromNamespaceAndPath("simulated", "honey_glue");
     private static final Vector3f HONEY = new Vector3f(1, 232 / 255f, 142 / 255f);
 
-    // Text shared between scenes, or that depends on which mods are there; the rest is written into each scene.
+    // Text shared between scenes, or that names things from other mods; the rest is written into each scene.
 
     static final String SAIL_BLOCKS = "sail_blocks";
-    static final String SAIL_BLOCKS_AERONAUTICS = "sail_blocks_aeronautics";
     static final String HONEY_GLUE_TEXT = "honey_glue";
-    static final String SUPER_GLUE_TEXT = "super_glue";
 
     static final Map<String, String> SHARED_TEXT = Map.of(
-            SAIL_BLOCKS, "Any sail block, such as the Windmill Sail or wool, will work as a sail for your ship",
-            SAIL_BLOCKS_AERONAUTICS,
+            SAIL_BLOCKS,
             "Any sail block, such as the Windmill Sail, Symmetric Sail or wool, will work as a sail for your ship",
-            HONEY_GLUE_TEXT, "Glue the sail together with Honey Glue",
-            SUPER_GLUE_TEXT, "Glue the sail together with Super Glue");
+            HONEY_GLUE_TEXT, "Glue the sail together with Honey Glue");
 
     static void rigging(SceneBuilder builder, SceneBuildingUtil util) {
         CreateSceneBuilder scene = new CreateSceneBuilder(builder);
@@ -81,9 +76,8 @@ final class SailScenes {
         Selection sail = sail(util);
         scene.world().showSection(sail, Direction.DOWN);
         scene.idle(20);
-        Item honeyGlue = BuiltInRegistries.ITEM.getOptional(HONEY_GLUE).orElse(null);
         scene.overlay().showText(150)
-                .sharedText(SableSailing.rl(honeyGlue != null ? SAIL_BLOCKS_AERONAUTICS : SAIL_BLOCKS))
+                .sharedText(SableSailing.rl(SAIL_BLOCKS))
                 .pointAt(util.vector().blockSurface(new BlockPos(1, 4, 3), Direction.NORTH))
                 .placeNearTarget()
                 .attachKeyFrame();
@@ -91,7 +85,7 @@ final class SailScenes {
         scene.world().setBlocks(sail, Blocks.WHITE_WOOL.defaultBlockState(), true);
         scene.idle(90);
 
-        ItemStack glue = honeyGlue != null ? new ItemStack(honeyGlue) : AllItems.SUPER_GLUE.asStack();
+        ItemStack glue = new ItemStack(BuiltInRegistries.ITEM.get(HONEY_GLUE));
         Vec3 firstCorner = util.vector().blockSurface(SAIL_TO.atY(SAIL_FROM.getY()), Direction.NORTH);
         scene.overlay().showControls(firstCorner, Pointing.DOWN, 20).withItem(glue).rightClick();
         scene.idle(6);
@@ -107,7 +101,7 @@ final class SailScenes {
         scene.overlay().chaseBoundingBoxOutline(PonderPalette.OUTPUT, corner, box, 160);
         scene.idle(10);
         scene.overlay().showText(70)
-                .sharedText(SableSailing.rl(honeyGlue != null ? HONEY_GLUE_TEXT : SUPER_GLUE_TEXT))
+                .sharedText(SableSailing.rl(HONEY_GLUE_TEXT))
                 .colored(PonderPalette.OUTPUT)
                 .pointAt(util.vector().blockSurface(new BlockPos(1, 3, 3), Direction.NORTH))
                 .placeNearTarget()
