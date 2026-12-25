@@ -308,6 +308,7 @@ val modMetadataProperties = listOf(
     "loader_version_range",
     "sable_version_range",
     "create_version_range",
+    "aeronautics_version_range",
     "starcatcher_version_range",
     "mod_id",
     "mod_name",

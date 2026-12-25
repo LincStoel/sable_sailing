@@ -53,3 +53,7 @@ logs/
 
 ### Dependency mods ###
 libs/
+
+### Notes kept out of the repo ###
+/reports/
+/research_notes/

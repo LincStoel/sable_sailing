@@ -1,6 +1,6 @@
 # Sable Sailing
 
-A sailing addon for [Sable](https://modrinth.com/mod/sable) and [Create](https://modrinth.com/mod/create), for NeoForge 1.21.1. A wind blows across the world, and it pushes any sail set with a Halyard Winch. Sable does the rest.
+A sailing addon for [Sable](https://modrinth.com/mod/sable), [Create](https://modrinth.com/mod/create) and [Create Aeronautics](https://modrinth.com/mod/create-aeronautics), for NeoForge 1.21.1. A wind blows across the world, and it pushes any sail set with a Halyard Winch. Sable does the rest.
 
 ## Sailing
 
@@ -86,6 +86,7 @@ Only the broad side of a sail catches the wind, not its edges, so wool pulls as 
 - NeoForge 21.1.264 or later
 - Sable 2.0.6 or later
 - Create 6.0.10 or later
+- Create Aeronautics 1.3.3 or later, for its Physics Assembler, Swivel Bearing and honey glue
 - Optional: Starcatcher 5.4 or later, whose rods troll too
 
 ## Development

@@ -48,6 +48,14 @@ versionRange="${create_version_range}"
 ordering="AFTER"
 side="BOTH"
 
+# Makes ships, and turns their sails and rudders. The bundled jar players install holds the mod by this id.
+[[dependencies."${mod_id}"]]
+modId="aeronautics"
+type="required"
+versionRange="${aeronautics_version_range}"
+ordering="AFTER"
+side="BOTH"
+
 # Its rods troll behind ships too.
 [[dependencies."${mod_id}"]]
 modId="starcatcher"

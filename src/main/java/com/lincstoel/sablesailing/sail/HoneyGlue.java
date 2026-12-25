@@ -18,7 +18,7 @@ import org.jetbrains.annotations.Nullable;
 
 /**
  * Simulated's honey glue, which Create's contraptions don't know about. It is looked up by name, as Simulated (part of
- * Create Aeronautics) may not be installed.
+ * Create Aeronautics) isn't compiled against.
  */
 final class HoneyGlue {
     private static final ResourceLocation ID = ResourceLocation.fromNamespaceAndPath("simulated", "honey_glue");

@@ -119,7 +119,11 @@ public final class SavedPoses {
      * just now.
      */
     public static void refresh(MinecraftServer server) {
-        if (loadedFor != server || Util.getMillis() - refreshedAt >= REFRESH_MILLIS) {
+        refresh(server, Util.getMillis());
+    }
+
+    static void refresh(MinecraftServer server, long now) {
+        if (loadedFor != server || now - refreshedAt >= REFRESH_MILLIS) {
             reload(server);
         }
     }

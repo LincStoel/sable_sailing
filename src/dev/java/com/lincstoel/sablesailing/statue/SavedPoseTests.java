@@ -5,6 +5,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.UUID;
+import net.minecraft.Util;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.nbt.NbtIo;
@@ -222,14 +223,15 @@ public final class SavedPoseTests {
         MinecraftServer server = helper.getLevel().getServer();
         Owner carol = Owner.of("CarolByHand");
         Path directory = SavedPoses.directory(server);
+        // Looked over as if a while had passed each time, as the folder is otherwise left alone for a moment.
         Files.createDirectories(directory);
         Path file = directory.resolve("CarolByHand-Copied In.nbt");
         NbtIo.writeCompressed(new SavedPose("Copied In", carol.name, carol.id, waving(StatueModel.WOLF, 0)).save(), file);
-        SavedPoses.refresh(server);
+        SavedPoses.refresh(server, Util.getMillis() + SavedPoses.REFRESH_MILLIS);
         require(helper, SavedPoses.list(server, StatueModel.WOLF).stream().anyMatch(p -> p.name().equals("Copied In")),
                 "A file put in the folder isn't listed");
         Files.delete(file);
-        SavedPoses.refresh(server);
+        SavedPoses.refresh(server, Util.getMillis() + SavedPoses.REFRESH_MILLIS);
         require(helper, SavedPoses.list(server, StatueModel.WOLF).stream().noneMatch(p -> p.name().equals("Copied In")),
                 "A file taken out of the folder is still listed");
         helper.succeed();
